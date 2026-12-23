@@ -6,6 +6,8 @@ import { chromium } from 'playwright-core';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 export async function serve() {
+  // SITE=https://… checks a published copy instead of dist/.
+  if (process.env.SITE) return { url: process.env.SITE, close() {} };
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     if (!path.startsWith('/woodshed/') || path.includes('..')) { res.writeHead(404).end(); return; }
