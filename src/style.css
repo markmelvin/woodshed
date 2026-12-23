@@ -15,7 +15,7 @@ output{font-variant-numeric:tabular-nums}
 header{display:flex;gap:10px;align-items:center;background:var(--ink);padding:8px 16px;color:var(--paper)}
 header .brand{background:none;border:0;color:var(--paper);font-weight:700;font-size:18px;padding:4px 0}
 header #title{flex:1;background:transparent;border-color:transparent;color:var(--paper);font-size:16px}
-header #title:hover{border-color:#5c6b63}header #share{background:transparent;border-color:#5c6b63}
+header #title:hover{border-color:#5c6b63}header #share,header #export{background:transparent;border-color:#5c6b63}
 #notice{margin:0;padding:8px 16px;background:#fbe9c0;display:flex;justify-content:space-between;align-items:center}
 #notice button{background:none;border:0;font-size:20px}
 #library{max-width:1000px;margin:0 auto;padding:48px 20px}
@@ -66,7 +66,8 @@ body.syncing #tab-scroll{border-color:var(--amber);box-shadow:0 0 0 2px var(--am
 .at-cursor-bar{background:rgba(224,165,38,.18)}.at-cursor-beat{background:#c98a00;width:3px}.at-highlight *{fill:var(--green);stroke:var(--green)}
 .text-tab{padding:14px 18px}.text-tab pre{font:14px/1.35 ui-monospace,Consolas,monospace;margin:0 0 10px;width:max-content;position:relative}
 .text-tab .system{padding:6px 0;margin-bottom:2px;cursor:pointer}.text-tab .repeated{box-shadow:-6px 0 0 #fff,-9px 0 0 var(--amber)}
-.repeats{margin-bottom:16px;font-size:13px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap}.repeats button,.repeats select{min-height:26px;padding:1px 6px;font-size:13px}.repeats button{color:var(--muted)}.pass{color:#8a5f00}.text-tab .system.active{background:#fdf5e0}
+.repeats{margin-bottom:16px;font-size:13px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap}.repeats button,.repeats select{min-height:26px;padding:1px 6px;font-size:13px}.repeats button{color:var(--muted)}.pass{color:#8a5f00}
+.replay{align-items:center;margin:-4px 0 16px;padding-left:8px;border-left:3px solid var(--amber)}.replay.playing{background:#fdf5e0}.text-tab .system.active{background:#fdf5e0}
 .text-cursor{display:none;position:absolute;top:0;bottom:0;width:2px;background:#c98a00}.active .text-cursor{display:block}
 dialog{border:0;border-radius:12px;padding:24px;max-width:520px;color:var(--ink)}dialog::backdrop{background:rgba(20,26,23,.6)}
 dialog li{margin:14px 0}.error{color:#a3261b;font-weight:600}.error:empty{display:none}

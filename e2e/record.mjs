@@ -1,4 +1,5 @@
 // Records another browser tab and checks that what opens is what was played: pitch, stereo, trimming.
+import { readFile } from 'node:fs/promises';
 import { check, finish, launch, seconds, serve, shot } from './lib.mjs';
 
 const server = await serve();
@@ -49,6 +50,14 @@ try {
   check('the recording slows down without changing pitch', now > 1.1 && now < 1.8 && Math.abs(1200 * Math.log2(g.hz / 440)) < 15, `${now} s after 3 s, ${g.hz.toFixed(1)} Hz`);
   await page.reload();
   check('the recording is kept', (await page.textContent('#songs')).includes('My Riff'));
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#songs').getByText('Export audio').click()]);
+  const wav = await readFile(await file.path());
+  check('exports from the song list', file.suggestedFilename() === 'My Riff.wav' && wav.toString('latin1', 0, 4) === 'RIFF' && Math.abs((wav.length - 44) / 4 / wav.readUInt32LE(24) - rec.length) < 0.01, `${file.suggestedFilename()}, ${wav.length} bytes`);
+  await page.click('#songs .name'); await page.waitForSelector('#play:not(:disabled)');
+  await page.fill('#title', 'AC/DC: "Live"?'); await page.press('#title', 'Tab');
+  const [again] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+  check('exports from the song, with a legal file name', again.suggestedFilename() === 'AC-DC- -Live-.wav' && (await readFile(await again.path())).equals(wav), again.suggestedFilename());
+  await page.click('#home');
   // A silent take explains itself instead of opening an empty song.
   await page.click('#rec-open'); await page.click('#rec-start'); await page.waitForSelector('#rec-live:not([hidden])');
   await page.waitForTimeout(800); await page.click('#rec-stop');

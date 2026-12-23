@@ -23,6 +23,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const signed = (v: number) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0');
 
 let song: Song | null = null;
+let songAudio: Blob | null = null;
 let player: Player | null = null;
 let tab: TabView | null = null;
 let map = new TimeMap([], 1);
@@ -53,7 +54,7 @@ async function showLibrary(): Promise<void> {
   session++;
   flush();
   closeSong();
-  $('library').hidden = false; $('practice').hidden = true; input('title').hidden = true; $('share').hidden = true;
+  $('library').hidden = false; $('practice').hidden = true; input('title').hidden = true; $('share').hidden = $('export').hidden = true;
   document.title = 'Woodshed';
   const songs = await listSongs().catch(() => [] as Song[]);
   $('recent').hidden = !songs.length;
@@ -62,7 +63,7 @@ async function showLibrary(): Promise<void> {
     open.className = 'name';
     small.textContent = [s.kind === 'youtube' ? 'YouTube' : 'file', s.tab ? 'tab' : ''].filter(Boolean).join(', ');
     open.append(small);
-    li.append(open, button('Remove', async () => {
+    li.append(open, ...(s.kind === 'file' ? [button('Export audio', () => { void exportAudio(s); })] : []), button('Remove', async () => {
       if (confirm(`Remove “${s.title}” with its loops and tab from this browser?`)) { await deleteSong(s.id); void showLibrary(); }
     }));
     return li;
@@ -74,7 +75,7 @@ function closeSong(): void {
   tab?.destroy(); tab = null;
   $('tab-host').replaceChildren();
   player?.destroy(); player = null;
-  song = null;
+  song = null; songAudio = null;
   wave.wave = null; wave.duration = 0; wave.loop = null; wave.pins = [];
   input('trainer').checked = false;
   setSyncing(false);
@@ -95,7 +96,26 @@ async function openFile(file: File): Promise<void> {
   const id = `file:${file.name}:${file.size}`;
   const saved = await getSong(id).catch(() => undefined);
   if (!await openSong(saved ?? newSong({ id, title: file.name.replace(/\.[^.]+$/, ''), kind: 'file' }), file)) return;
-  saveAudio(id, file).catch(() => notify('There is no room to keep this song in the browser. You can practise now, but will need to open the file again next time.'));
+  keepAudio(id, file).catch(() => notify('There is no room to keep this song in the browser. You can practise now, but will need to open the file again next time.'));
+}
+
+/** Hands the stored audio over as an ordinary file, exactly as it was recorded or opened. */
+async function exportAudio(s: Song): Promise<void> {
+  try {
+    const audio = s === song && songAudio ? songAudio : await getAudio(s.id);
+    if (!audio) throw new Error('The audio for that song is no longer saved here.');
+    const original = audio instanceof File ? /\.\w{2,5}$/.exec(audio.name)?.[0] : undefined;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(audio);
+    link.download = `${s.title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/[. ]+$/, '') || 'Song'}${original ?? '.wav'}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  } catch (e) { fail(e); }
+}
+/** Stores audio, and asks the browser not to clear it when disk space runs low. */
+async function keepAudio(id: string, audio: Blob): Promise<void> {
+  void navigator.storage?.persist?.().catch(() => false);
+  await saveAudio(id, audio);
 }
 
 async function openRecording(audio: Blob): Promise<void> {
@@ -104,7 +124,7 @@ async function openRecording(audio: Blob): Promise<void> {
   if (!await openSong(newSong({ id, title: `Recording, ${when}`, kind: 'file' }), audio)) return;
   // Name it now: the title is also what the tab search uses.
   input('title').focus(); input('title').select();
-  try { await saveAudio(id, audio); }
+  try { await keepAudio(id, audio); }
   catch { notify('There is no room to keep this recording in the browser. You can practise now, but it will be gone when you close the page.'); }
 }
 
@@ -126,8 +146,8 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
   closeSong();
   const mine = ++session;
   notify('');
-  $('library').hidden = true; $('practice').hidden = false; input('title').hidden = false; $('share').hidden = next.kind !== 'youtube';
-  song = next;
+  $('library').hidden = true; $('practice').hidden = false; input('title').hidden = false; $('share').hidden = next.kind !== 'youtube'; $('export').hidden = next.kind !== 'file';
+  song = next; songAudio = audio ?? null;
   song.opened = Date.now();
   $('video').hidden = next.kind !== 'youtube';
   $<HTMLButtonElement>('play').disabled = true;
@@ -369,17 +389,22 @@ async function openTab(doc: TabDoc | null): Promise<void> {
 }
 async function openTextTab(doc: TabDoc): Promise<TabView> {
   const { TextTab } = await import('./tabs/text-tab');
-  const view = new TextTab($('tab-host'), $('tab-scroll'), doc.data as string, doc.repeats);
-  if (!doc.repeats) {
-    // First opening, or saved before repeats were understood, when every line counted once.
-    doc.pins = movePins(doc.pins, playOrder(new Set(view.order).size, []), view.order);
+  const view = new TextTab($('tab-host'), $('tab-scroll'), doc.data as string, doc.repeats, doc.replays);
+  let order = view.order;
+  if (!doc.repeats || !doc.replays) {
+    // First opening, or saved by a version that did not know about repeats or replays: keep its sync points on their notes.
+    doc.pins = movePins(doc.pins, playOrder(new Set(order).size, doc.repeats ?? []), order);
     doc.repeats = view.repeats;
+    doc.replays = view.replays;
     save();
   }
-  const describe = () => { $('tab-name').textContent = `${doc.name}${view.repeats.length ? ` · ${view.repeats.length} repeat${view.repeats.length === 1 ? '' : 's'}, marked in amber` : ''}`; };
-  let order = view.order;
-  view.onrepeats = repeats => {
-    doc.repeats = repeats;
+  const describe = () => {
+    const count = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+    $('tab-name').textContent = [doc.name, ...count(view.repeats.length, 'repeat', 'repeats'), ...count(view.replays.filter(r => r.times).length, 'section replayed', 'sections replayed')].join(' · ');
+  };
+  view.onarranged = () => {
+    doc.repeats = view.repeats;
+    doc.replays = view.replays;
     const pins = movePins(doc.pins, order, view.order);
     order = view.order;
     describe();
@@ -468,6 +493,7 @@ $('yt-form').addEventListener('submit', e => {
   if (id) { input('yt-url').value = ''; void openYouTube(id); } else notify('That does not look like a YouTube video link.');
 });
 input('title').onchange = () => { if (song) { song.title = input('title').value.trim() || song.title; showTitle(); save(); } };
+click('export', () => song && exportAudio(song));
 click('share', async () => {
   if (!song?.videoId) return;
   const url = location.origin + location.pathname + shareHash({ videoId: song.videoId, speed: song.speed, semitones: song.semitones, loop: song.loop });

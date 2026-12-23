@@ -13,6 +13,8 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 
 **Anything playing on your computer**, such as Spotify: press *Record…*, choose *Entire screen* with *Share with system audio* on (or one browser tab), and play the song. When you stop, the recording opens like any other file. Sharing system audio works in Chrome and Edge on Windows; elsewhere it depends on the browser version, while recording a tab works in Chrome and Edge on any computer. Recording takes as long as the song does, and what you may record is up to the service's terms.
 
+*Your songs* on the start page keeps recordings and files between visits. *Export audio* saves one as an ordinary file (recordings are WAV, about 11 MB a minute), since the browser's own storage is not a folder you can open.
+
 **YouTube** videos play in YouTube's own player, which handles speed in 5% steps. YouTube cannot retune, so changing the pitch opens the video in a second window and asks you to share that tab's sound, which is then shifted live. This needs Chrome or Edge on a computer. Nothing is downloaded. *Copy link* shares the video with your speed, pitch and loop, but not your tab. Whoever opens it has to set the pitch again.
 
 ## Tabs
@@ -20,6 +22,8 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back as a file or pasted text.
 
 To line a tab up, press **Sync to song**, pause on a note you recognise and click it in the tab. One point sets the start, two set the tempo, and more follow a band that drifts. In text tabs, repeats such as `x2`, `(2x)`, `play 3 times`, `[Verse] x2` and `|: :|` are found and played through, with the repeated lines marked in amber. A marker after a line repeats only that line, so if it was meant for the whole phrase, change *this line* to *these 2 lines* underneath it. Use *Repeat* under any line to add one that was missed. Repeats of part of a line are not supported.
+
+A title with no notes under it, such as a later `[Chorus]`, plays the earlier section of that name. `[Verse 2]` falls back to the last verse that has notes. Set it to *skip* if that is wrong.
 
 Text tabs carry no rhythm, so their cursor moves evenly between points; add a point per line for a close fit.
 

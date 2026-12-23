@@ -73,6 +73,18 @@ try {
   check('Home goes to the start', await seconds(page) === 0);
   await seekTo(20); await wait(300); await page.click('#to-start'); await wait(300);
   check('Start goes to the start', await seconds(page) === 0);
+  // Sections: verse, chorus, then a bare [Chorus]; 30 s over 3 steps.
+  await page.click('#tab-remove');
+  const [riff, verse] = TEXT.split('\n\nVerse\n');
+  await page.fill('#tab-text', `[Verse]\n${riff.slice(5)}\n\n[Chorus]\n${verse}\n\n[Chorus]\nla la la`); await page.click('#tab-paste');
+  const replay = async t => { await seekTo(t); await wait(350); return [(await page.locator('.system.active').textContent()).includes('A|--3') ? 'chorus' : 'verse', await page.locator('.replay.playing').count()].join(' '); };
+  const parts = [await replay(5), await replay(15), await replay(25)];
+  check('a bare [Chorus] replays the chorus', parts.join('|') === 'verse 0|chorus 0|chorus 1', parts.join('|'));
+  await shot(page, 'replay');
+  await page.locator('.replay button').click(); await wait(300);
+  check('its label jumps there', Math.abs(await seconds(page) - 20) < 0.2, `${await seconds(page)} s`);
+  await page.locator('.replay select').selectOption('0'); const skipped = await replay(20);
+  check('it can be skipped', skipped === 'chorus 0' && !(await page.textContent('#tab-name')).includes('replayed'), skipped);
   await page.setViewportSize({ width: 390, height: 800 }); await wait(300);
   check('fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: 'e2e/out/phone.png', fullPage: true });

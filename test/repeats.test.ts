@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeRepeat, detectRepeats, movePins, playOrder, repeatCount } from '../src/tabs/repeats';
+import { changeRepeat, detectRepeats, detectReplays, movePins, playOrder, repeatCount } from '../src/tabs/repeats';
 import { parseTextTab } from '../src/tabs/textparse';
 
 const staff = (tail = '', body = '--3--3--5--5--') => ['G', 'D', 'A', 'E'].map((s, i) => `${s}|${body}|${i === 1 ? tail : ''}`).join('\n');
@@ -47,4 +47,38 @@ it('keeps sync points on the same notes when repeats change', () => {
   const pins = [{ t: 5, s: 0 }, { t: 60, s: 2.5 }];
   expect(movePins(pins, [0, 1, 2], [0, 0, 1, 1, 2])).toEqual([{ t: 5, s: 0 }, { t: 60, s: 4.5 }]);
   expect(movePins([{ t: 5, s: 1.25 }], [0, 0, 1], [0, 1])).toEqual([{ t: 5, s: 0.25 }]);
+});
+describe('sections named again without notes', () => {
+  const plan = (...parts: string[]) => {
+    const blocks = parseTextTab(parts.join('\n')), repeats = detectRepeats(blocks), replays = detectReplays(blocks, repeats);
+    return playOrder(blocks.filter(b => b.kind === 'system').length, repeats, replays);
+  };
+  const V = ['[Verse 1]', staff(), ''], C = ['[Chorus]', staff(), '', staff(), ''];
+  it('plays the earlier section there', () => {
+    expect(plan(...V, ...C, '[Verse 2]', 'words only', '', '[Chorus]', '', '[Outro]', staff())).toEqual([0, 1, 2, 0, 1, 2, 3]);
+    expect(plan(...V, ...C, '[Bridge]', staff(), '', '[Chorus]')).toEqual([0, 1, 2, 3, 1, 2]);
+  });
+  it('reads the common spellings', () => {
+    for (const t of ['Chorus', 'CHORUS:', '[Chorus 2]', '[Final Chorus]', 'Repeat Chorus', '(back to the chorus)'.slice(1, -1)]) expect(plan(...V, ...C, t), t).toEqual([0, 1, 2, 1, 2]);
+  });
+  it('honours repeat counts on either title', () => {
+    expect(plan(...C, '[Chorus] x2')).toEqual([0, 1, 0, 1, 0, 1]);
+    expect(plan('[Chorus] x2', staff(), '', '[Chorus]')).toEqual([0, 0, 0, 0]);
+    expect(plan('[Chorus]', staff(' x3'), '', staff(), '', '[Chorus]')).toEqual([0, 0, 0, 1, 0, 0, 0, 1]);
+  });
+  it('uses the latest version of a section', () => expect(plan(...C, '[Chorus]', staff(), '', '[Chorus]')).toEqual([0, 1, 2, 2]));
+  it('leaves sections alone that have notes, are new, or only look alike', () => {
+    expect(plan(...V, '[Verse 2]', 'Riff 1', staff())).toEqual([0, 1]);
+    expect(plan('[Solo 1]', staff(), '', '[Solo 2]')).toEqual([0]);
+    expect(plan('Riff A', staff(), '', 'Riff B')).toEqual([0]);
+    expect(plan('[Chorus]', '[tab]', staff(), '[/tab]', '[ch]G[/ch] la la', 'Chorus is played with a pick')).toEqual([0]);
+  });
+  it('plays riffs a section names, instead of guessing at the section', () => {
+    expect(plan('[Verse 1]', 'Riff A', staff(), '', 'Riff B', staff(), '', '[Verse 2]', 'Riff A x2', '', '[Outro]', staff())).toEqual([0, 1, 0, 0, 2]);
+  });
+  it('can be skipped', () => {
+    const r = { at: 1, from: 0, to: 0, name: 'chorus', block: 0, line: 0 };
+    expect(playOrder(2, [], [{ ...r, times: 1 }])).toEqual([0, 0, 1]);
+    expect(playOrder(2, [], [{ ...r, times: 0 }])).toEqual([0, 1]);
+  });
 });
