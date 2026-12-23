@@ -1,0 +1,45 @@
+# Woodshed
+
+Practise guitar and bass parts in the browser: **https://markmelvin.github.io/woodshed/**
+
+- **Slow down** a song (25–150%) without changing its pitch.
+- **Retune** it by up to 12 semitones either way, plus fine tuning in cents.
+- **Loop** a section, save it by name, and let the **speed trainer** raise the tempo every few passes.
+- **Follow a tab** (Guitar Pro, MusicXML or pasted text) synced to the recording at any speed, and optionally hear its notes.
+
+## Songs
+
+**Files** (MP3, WAV, FLAC, M4A…) are decoded in the browser and kept there, along with their loops and tabs. Nothing is uploaded.
+
+**YouTube** videos play in YouTube's own player, which handles speed in 5% steps. YouTube cannot retune, so changing the pitch opens the video in a second window and asks you to share that tab's sound, which is then shifted live. This needs Chrome or Edge on a computer. Nothing is downloaded. *Copy link* shares the video with your speed, pitch and loop, but not your tab. Whoever opens it has to set the pitch again.
+
+## Tabs
+
+Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back as a file or pasted text.
+
+To line a tab up, press **Sync to song**, pause on a note you recognise and click it in the tab. One point sets the start, two set the tempo, and more follow a band that drifts. Text tabs carry no rhythm, so their cursor moves evenly between points; add a point per line for a close fit.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| ← → | Back / forward 5 seconds |
+| [ ] | Start / end the loop here |
+| − = | Slower / faster by 5% |
+
+On the timeline: click to jump, drag to loop, drag a loop edge to adjust it, scroll to zoom.
+
+## Development
+
+```
+npm install
+npm run dev
+npm test                       # logic
+npm run build && npm run e2e   # drives Chrome and measures pitch, speed and sync from the audio output
+node e2e/youtube.mjs           # same, against real YouTube (not run in CI)
+```
+
+Every push to `main` is tested and published to GitHub Pages.
+
+Built on [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT) and [alphaTab](https://alphatab.net/) (MPL-2.0).

@@ -1,0 +1,483 @@
+import { FilePlayer } from './engine/file-player';
+import { audioContext, type Player } from './engine/player';
+import { canRetune, YouTubePlayer } from './engine/youtube-player';
+import { parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
+import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
+import { Guide } from './tabs/guide';
+import type { TabView } from './tabs/tabview';
+import { addPin, formatTime, TimeMap, trainerSpeed, type Loop } from './timeline';
+import { computePeaks, Waveform } from './waveform';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const input = (id: string) => $<HTMLInputElement>(id);
+const click = (id: string, fn: () => unknown) => $(id).addEventListener('click', () => { void fn(); });
+function button(label: string, onclick: () => void, title = ''): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.textContent = label; b.title = title; b.onclick = onclick;
+  return b;
+}
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const signed = (v: number) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0');
+
+let song: Song | null = null;
+let player: Player | null = null;
+let tab: TabView | null = null;
+let map = new TimeMap([], 1);
+let trainerLoops = 0;
+let lastPos = 0;
+let jumpedAt = 0;
+/** Guards against a slow load finishing after the user has opened something else. */
+let session = 0;
+const guide = new Guide();
+const wave = new Waveform($<HTMLCanvasElement>('wave'));
+
+// ---------- messages and saving ----------
+function notify(message: string): void { $('notice').hidden = !message; $('notice').querySelector('span')!.textContent = message; }
+$('notice').querySelector('button')!.onclick = () => notify('');
+const fail = (e: unknown) => notify(e instanceof Error ? e.message : String(e));
+
+let saveTimer = 0;
+function save(): void { clearTimeout(saveTimer); saveTimer = window.setTimeout(flush, 400); }
+function flush(): void {
+  clearTimeout(saveTimer);
+  if (song) saveSong(song).catch(() => notify('This browser is not letting Woodshed save. Your settings will be lost when you close the page.'));
+}
+addEventListener('pagehide', flush);
+
+// ---------- library ----------
+async function showLibrary(): Promise<void> {
+  session++;
+  flush();
+  closeSong();
+  $('library').hidden = false; $('practice').hidden = true; input('title').hidden = true; $('share').hidden = true;
+  document.title = 'Woodshed';
+  const songs = await listSongs().catch(() => [] as Song[]);
+  $('recent').hidden = !songs.length;
+  $('songs').replaceChildren(...songs.map(s => {
+    const li = document.createElement('li'), open = button(s.title, () => { void openSaved(s.id); }), small = document.createElement('small');
+    open.className = 'name';
+    small.textContent = [s.kind === 'youtube' ? 'YouTube' : 'file', s.tab ? 'tab' : ''].filter(Boolean).join(', ');
+    open.append(small);
+    li.append(open, button('Remove', async () => {
+      if (confirm(`Remove “${s.title}” with its loops and tab from this browser?`)) { await deleteSong(s.id); void showLibrary(); }
+    }));
+    return li;
+  }));
+}
+
+function closeSong(): void {
+  guide.reset();
+  tab?.destroy(); tab = null;
+  $('tab-host').replaceChildren();
+  player?.destroy(); player = null;
+  song = null;
+  wave.peaks = null; wave.duration = 0; wave.loop = null; wave.pins = [];
+  input('trainer').checked = false;
+  setSyncing(false);
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+}
+
+async function openSaved(id: string): Promise<void> {
+  try {
+    const saved = await getSong(id);
+    if (!saved) throw new Error('That song is no longer saved here.');
+    const audio = saved.kind === 'file' ? await getAudio(id) : undefined;
+    if (saved.kind === 'file' && !audio) throw new Error('The audio for that song is no longer saved here. Open the file again.');
+    await openSong(saved, audio);
+  } catch (e) { fail(e); }
+}
+
+async function openFile(file: File): Promise<void> {
+  const id = `file:${file.name}:${file.size}`;
+  const saved = await getSong(id).catch(() => undefined);
+  if (!await openSong(saved ?? newSong({ id, title: file.name.replace(/\.[^.]+$/, ''), kind: 'file' }), file)) return;
+  saveAudio(id, file).catch(() => notify('There is no room to keep this song in the browser. You can practise now, but will need to open the file again next time.'));
+}
+
+async function openYouTube(videoId: string, shared?: Shared): Promise<void> {
+  const id = `yt:${videoId}`;
+  const s = (await getSong(id).catch(() => undefined)) ?? newSong({ id, title: 'YouTube video', kind: 'youtube', videoId });
+  if (shared) { s.speed = shared.speed; s.semitones = shared.semitones; s.cents = 0; s.loop = shared.loop; }
+  if (!await openSong(s) || s.title !== 'YouTube video') return;
+  try {
+    const info = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}`)).json() as { title: string };
+    if (s.title !== 'YouTube video') return;
+    s.title = info.title;
+    if (song === s) { showTitle(); save(); } else void saveSong(s);
+  } catch { /* the title stays editable */ }
+}
+
+async function openSong(next: Song, audio?: Blob): Promise<boolean> {
+  flush();
+  closeSong();
+  const mine = ++session;
+  notify('');
+  $('library').hidden = true; $('practice').hidden = false; input('title').hidden = false; $('share').hidden = next.kind !== 'youtube';
+  song = next;
+  song.opened = Date.now();
+  $('video').hidden = next.kind !== 'youtube';
+  $<HTMLButtonElement>('play').disabled = true;
+  $('play').textContent = 'Loading…';
+  showTitle(); renderAll();
+  await openTab(song.tab).catch(fail);
+  if (mine !== session) return false;
+  try {
+    let loaded: Player;
+    if (audio) {
+      let buffer: AudioBuffer;
+      try { buffer = await audioContext().decodeAudioData(await audio.arrayBuffer()); }
+      catch { throw new Error('This browser cannot decode that file. Try an MP3, WAV, FLAC or M4A.'); }
+      if (mine !== session) return false;
+      wave.peaks = computePeaks(buffer);
+      loaded = await FilePlayer.create(buffer);
+    } else {
+      const yt = await YouTubePlayer.create($('video'), next.videoId!);
+      yt.onerror = notify;
+      yt.onretuneend = () => { if (song === next) { song.semitones = 0; song.cents = 0; changed(); notify('The player window closed, so the video is back at its original pitch.'); } };
+      loaded = yt;
+    }
+    if (mine !== session) { loaded.destroy(); return false; }
+    player = loaded;
+  } catch (e) {
+    if (mine === session) { await showLibrary(); fail(e); }
+    return false;
+  }
+  player.onchange = () => { wave.setDuration(player?.duration ?? 0); rebuildMap(); renderTransport(); };
+  $<HTMLButtonElement>('play').disabled = false;
+  wave.setDuration(player.duration);
+  if (song.loop && song.loop.a >= player.duration && player.duration) song.loop = null;
+  if (player instanceof YouTubePlayer && pitch()) {
+    song.semitones = 0; song.cents = 0;
+    notify('This song was retuned last time. Change the pitch again to reconnect the YouTube player.');
+  }
+  player.setVolume(song.volume);
+  changed();
+  if (song.loop) jump(song.loop.a);
+  return true;
+}
+
+// ---------- applying settings ----------
+const pitch = () => (song ? song.semitones + song.cents / 100 : 0);
+let applyTimer = 0;
+/** Pushes speed, pitch and loop to the player. Coalesced, because sliders fire faster than the audio thread should be rescheduled. */
+function changed(): void {
+  renderAll(); save();
+  clearTimeout(applyTimer);
+  applyTimer = window.setTimeout(() => {
+    if (!player || !song) return;
+    player.setSpeed(song.speed / 100);
+    player.setPitch(pitch());
+    guide.reset();
+  }, 90);
+}
+function setSpeed(percent: number): void { if (song) { const step = song.kind === 'youtube' ? 5 : 1; song.speed = clamp(Math.round(percent / step) * step, 25, 150); changed(); } }
+function setLoop(loop: Loop | null): void {
+  if (!song) return;
+  song.loop = loop;
+  trainerLoops = 0; jumpedAt = performance.now();
+  if (!loop) input('trainer').checked = false;
+  player?.setLoop(loop);
+  changed();
+}
+function jump(t: number): void {
+  if (!player) return;
+  jumpedAt = performance.now();
+  player.seek(clamp(t, 0, Math.max(0, player.duration - 0.05)));
+  guide.reset();
+}
+function togglePlay(): void {
+  if (!player) return;
+  jumpedAt = performance.now();
+  if (player.playing) player.pause(); else player.play();
+  guide.reset();
+}
+async function changePitch(semitones: number, cents: number): Promise<void> {
+  if (!song) return;
+  if (player instanceof YouTubePlayer && !player.retuning) {
+    if (semitones === 0 && cents === 0) return;
+    if (!canRetune()) { notify('Retuning YouTube needs Chrome or Edge on a computer. Speed and looping work here, and song files can be retuned in any browser.'); renderAll(); return; }
+    $('rt-error').textContent = ''; $('rt-open-state').textContent = '';
+    $<HTMLButtonElement>('rt-share').disabled = true;
+    const dialog = $<HTMLDialogElement>('retune');
+    dialog.showModal();
+    await new Promise(r => dialog.addEventListener('close', r, { once: true }));
+    if (!(player instanceof YouTubePlayer) || !song) return;
+    if (!player.retuning) { renderAll(); await player.endRetune(); return; }
+  }
+  song.semitones = clamp(semitones, -12, 12); song.cents = clamp(cents, -50, 50);
+  changed();
+}
+async function retuneStep(step: 'openWindow' | 'capture'): Promise<void> {
+  if (!(player instanceof YouTubePlayer)) return;
+  $('rt-error').textContent = '';
+  try {
+    if (step === 'openWindow') $('rt-open-state').textContent = 'Opening…';
+    await player[step]();
+    if (step === 'openWindow') { $('rt-open-state').textContent = 'Open'; $<HTMLButtonElement>('rt-share').disabled = false; }
+    else $<HTMLDialogElement>('retune').close();
+  } catch (e) {
+    $('rt-error').textContent = (e as Error).message;
+    if (step === 'openWindow') $('rt-open-state').textContent = '';
+  }
+}
+
+// ---------- rendering ----------
+function showTitle(): void {
+  if (!song) return;
+  input('title').value = song.title;
+  document.title = `${song.title} · Woodshed`;
+  input('tab-query').value = searchName(song.title);
+  renderLinks();
+}
+function renderTransport(): void { $('play').textContent = player?.playing ? 'Pause' : 'Play'; }
+function renderAll(): void {
+  if (!song) return;
+  if (player) renderTransport();
+  input('speed').step = song.kind === 'youtube' ? '5' : '1';
+  input('speed').value = String(song.speed);
+  $('speed-out').textContent = `${song.speed}%`;
+  $('pitch-out').textContent = song.semitones ? `${signed(song.semitones)} semitone${Math.abs(song.semitones) === 1 ? '' : 's'}` : 'Original';
+  input('cents').value = String(song.cents);
+  $('cents-out').textContent = `${signed(song.cents)}¢`;
+  $('pitch-hint').textContent =
+    song.semitones === 0 ? 'Song in E♭ tuning? Use +1 to play it in standard.' :
+    song.semitones > 0 ? `A song tuned ${song.semitones} down now fits standard tuning.` : `Fits a guitar tuned ${-song.semitones} below the record.`;
+  input('volume').value = String(song.volume);
+  const loop = song.loop;
+  $('loop-out').textContent = loop ? `${formatTime(loop.a)} – ${formatTime(loop.b)}` : 'Off';
+  for (const id of ['loop-clear', 'loop-save', 'zoom-loop']) $<HTMLButtonElement>(id).disabled = !loop;
+  wave.loop = loop;
+  $('sections').replaceChildren(...song.sections.map((s, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.append(button(s.name, () => { setLoop({ a: s.a, b: s.b }); jump(s.a); }, `${formatTime(s.a)} – ${formatTime(s.b)}`));
+    const x = button('×', () => { song!.sections.splice(i, 1); changed(); });
+    x.setAttribute('aria-label', `Delete ${s.name}`);
+    chip.append(x);
+    return chip;
+  }));
+  for (const key of ['from', 'to', 'step', 'every'] as const) if (document.activeElement !== $(`tr-${key}`)) input(`tr-${key}`).value = String(song.trainer[key]);
+  input('trainer').disabled = !loop;
+  $('trainer-out').textContent = !loop ? 'Set a loop first' : input('trainer').checked ? `Loop ${trainerLoops + 1}` : '';
+  renderPins();
+}
+
+// ---------- tabs ----------
+function renderLinks(): void {
+  const name = input('tab-query').value.trim();
+  $('tab-links').replaceChildren(...(name ? tabSearches(name, $<HTMLSelectElement>('tab-inst').value as 'guitar' | 'bass') : []).map(l => {
+    const li = document.createElement('li'), a = document.createElement('a'), note = document.createElement('span');
+    a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = l.label; note.textContent = ` ${l.note}`;
+    li.append(a, note);
+    return li;
+  }));
+}
+async function openTab(doc: TabDoc | null): Promise<void> {
+  const mine = session;
+  guide.reset();
+  tab?.destroy(); tab = null;
+  $('tab-host').replaceChildren();
+  const show = (on: boolean) => {
+    $('tab-find').hidden = on;
+    for (const id of ['tab-scroll', 'sync', 'tab-remove']) $(id).hidden = !on;
+    $('tab-name').textContent = on ? doc!.name : '';
+  };
+  show(!!doc);
+  $('track').hidden = $('guide-wrap').hidden = true;
+  setSyncing(false);
+  if (doc) {
+    try {
+      // The score engine is large, so only load it when a score is opened.
+      const view = doc.kind === 'score'
+        ? new (await import('./tabs/score-tab')).ScoreTab($('tab-host'), $('tab-scroll'), doc.data as Uint8Array, doc.track)
+        : new (await import('./tabs/text-tab')).TextTab($('tab-host'), $('tab-scroll'), doc.data as string);
+      if (mine !== session) { view.destroy(); return; }
+      tab = view;
+      view.onpick = onPick;
+      const select = $<HTMLSelectElement>('track');
+      select.replaceChildren(...view.tracks.map(t => new Option(t.name, String(t.index))));
+      select.value = String(view.shown);
+      select.hidden = view.tracks.length < 2;
+      $('guide-wrap').hidden = doc.kind !== 'score';
+    } catch (e) { $('tab-host').replaceChildren(); show(false); if (song && song.tab === doc) song.tab = null; throw e; }
+  }
+  rebuildMap(); renderPins();
+}
+async function useTab(kind: TabDoc['kind'], name: string, data: Uint8Array | string): Promise<void> {
+  if (!song) return;
+  const doc: TabDoc = { kind, name, data, track: -1, pins: [] };
+  song.tab = doc;
+  try { await openTab(doc); save(); } catch (e) { fail(e); }
+}
+async function openTabFile(file: File): Promise<void> {
+  if (/\.(txt|tab)$/i.test(file.name)) await useTab('text', file.name, await file.text());
+  else await useTab('score', file.name, new Uint8Array(await file.arrayBuffer()));
+}
+function rebuildMap(): void {
+  map = new TimeMap(song?.tab?.pins ?? [], tab?.defaultSlope(player?.duration ?? 0) ?? 1);
+  wave.pins = song?.tab?.pins.map(p => p.t) ?? [];
+}
+function setPins(pins: TabDoc['pins']): void {
+  if (!song?.tab) return;
+  song.tab.pins = pins;
+  rebuildMap(); renderPins(); guide.reset(); save();
+}
+function renderPins(): void {
+  const pins = song?.tab?.pins ?? [];
+  $('pins').replaceChildren(...pins.map(p => {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    const x = button('×', () => setPins(pins.filter(q => q !== p)));
+    x.setAttribute('aria-label', `Delete sync point at ${formatTime(p.t)}`);
+    chip.append(button(formatTime(p.t), () => jump(p.t), 'Jump to this sync point'), x);
+    return chip;
+  }));
+}
+function setSyncing(on: boolean): void {
+  $('sync-panel').hidden = !on;
+  $('sync').setAttribute('aria-pressed', String(on));
+  document.body.classList.toggle('syncing', on);
+}
+const syncing = () => !$('sync-panel').hidden;
+function onPick(s: number): void {
+  if (!player || !song?.tab) return;
+  if (syncing()) setPins(addPin(song.tab.pins, { t: player.position(), s }));
+  else jump(map.toAudio(s));
+}
+const nudge = (dt: number) => setPins((song?.tab?.pins.length ? song.tab.pins : [{ t: 0, s: 0 }]).map(p => ({ ...p, t: p.t + dt })));
+
+// ---------- clockwork ----------
+setInterval(() => {
+  if (!player || !song) return;
+  const pos = player.position();
+  const settled = performance.now() - jumpedAt > 400;
+  if (player.playing && settled && song.loop && pos < lastPos - 0.05 && lastPos > song.loop.a) {
+    trainerLoops++;
+    if (input('trainer').checked) {
+      const next = trainerSpeed(song.trainer, trainerLoops);
+      if (next !== song.speed) setSpeed(next); else renderAll();
+    }
+  }
+  lastPos = pos;
+  if (tab) guide.tick(player, tab.notes, map, song.loop, pitch());
+}, 25);
+function frame(): void {
+  requestAnimationFrame(frame);
+  if (!player) return;
+  const pos = player.position();
+  if (player.duration !== wave.duration) { wave.setDuration(player.duration); rebuildMap(); }
+  $('clock').textContent = formatTime(pos);
+  wave.draw(pos, player.playing);
+  tab?.setPosition(map.toTab(pos), player.playing, map.slopeAt(pos) * player.speed);
+}
+requestAnimationFrame(frame);
+
+// ---------- wiring ----------
+click('home', showLibrary);
+input('file').onchange = () => { const f = input('file').files?.[0]; input('file').value = ''; if (f) void openFile(f); };
+input('tab-file').onchange = () => { const f = input('tab-file').files?.[0]; input('tab-file').value = ''; if (f) void openTabFile(f); };
+$('yt-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const id = youtubeId(input('yt-url').value);
+  if (id) { input('yt-url').value = ''; void openYouTube(id); } else notify('That does not look like a YouTube video link.');
+});
+input('title').onchange = () => { if (song) { song.title = input('title').value.trim() || song.title; showTitle(); save(); } };
+click('share', async () => {
+  if (!song?.videoId) return;
+  const url = location.origin + location.pathname + shareHash({ videoId: song.videoId, speed: song.speed, semitones: song.semitones, loop: song.loop });
+  try { await navigator.clipboard.writeText(url); notify('Link copied. It opens this video with your speed and loop.'); }
+  catch { prompt('Copy this link', url); }
+});
+click('play', togglePlay);
+click('back', () => player && jump(player.position() - 5));
+click('fwd', () => player && jump(player.position() + 5));
+input('volume').oninput = () => { if (song) { song.volume = Number(input('volume').value); player?.setVolume(song.volume); save(); } };
+input('speed').oninput = () => setSpeed(Number(input('speed').value));
+$('speed-presets').append(...[50, 60, 75, 85, 100].map(p => button(`${p}%`, () => setSpeed(p))));
+click('pitch-down', () => song && changePitch(song.semitones - 1, song.cents));
+click('pitch-up', () => song && changePitch(song.semitones + 1, song.cents));
+click('pitch-reset', () => changePitch(0, 0));
+const onCents = (released: boolean) => {
+  // A YouTube video opens a dialog on its first retune, so wait for the slider to be released.
+  if (!released && player instanceof YouTubePlayer && !player.retuning) return;
+  if (song) void changePitch(song.semitones, Number(input('cents').value));
+};
+input('cents').oninput = () => onCents(false);
+input('cents').onchange = () => onCents(true);
+const setEdge = (edge: 'a' | 'b') => {
+  if (!player || !song) return;
+  const t = player.position(), old = song.loop;
+  const loop = edge === 'a' ? { a: t, b: old && old.b > t + 0.1 ? old.b : player.duration } : { a: old && old.a < t - 0.1 ? old.a : 0, b: t };
+  if (loop.b - loop.a >= 0.1) setLoop(loop);
+};
+click('set-a', () => setEdge('a'));
+click('set-b', () => setEdge('b'));
+click('loop-clear', () => setLoop(null));
+click('loop-save', () => {
+  if (!song?.loop) return;
+  const name = prompt('Name this section', `Section ${song.sections.length + 1}`)?.trim();
+  if (name) { song.sections.push({ name, ...song.loop }); changed(); }
+});
+click('zoom-loop', () => wave.fit(song?.loop ?? null));
+click('zoom-all', () => wave.fit(null));
+wave.onseek = jump;
+wave.onloop = loop => { setLoop(loop); if (player && (player.position() < loop.a || player.position() > loop.b)) jump(loop.a); };
+input('trainer').onchange = () => { trainerLoops = 0; if (song && input('trainer').checked) setSpeed(song.trainer.from); else renderAll(); };
+for (const key of ['from', 'to', 'step', 'every'] as const) input(`tr-${key}`).onchange = () => {
+  if (!song) return;
+  const el = input(`tr-${key}`);
+  song.trainer[key] = clamp(Math.round(Number(el.value)) || Number(el.min), Number(el.min), Number(el.max));
+  el.value = String(song.trainer[key]);
+  save();
+};
+click('rt-open', () => retuneStep('openWindow'));
+click('rt-share', () => retuneStep('capture'));
+input('tab-query').oninput = renderLinks;
+$('tab-inst').onchange = renderLinks;
+click('tab-paste', () => { const text = $<HTMLTextAreaElement>('tab-text').value; if (text.trim()) void useTab('text', 'Pasted tab', text); });
+click('tab-remove', async () => { if (song?.tab && confirm('Remove this tab and its sync points?')) { song.tab = null; await openTab(null); save(); } });
+$('track').onchange = () => { if (tab && song?.tab) { song.tab.track = Number($<HTMLSelectElement>('track').value); tab.showTrack(song.tab.track); guide.reset(); save(); } };
+click('sync', () => setSyncing(!syncing()));
+click('pin-start', () => onPick(0));
+click('nudge-back', () => nudge(-0.05));
+click('nudge-fwd', () => nudge(0.05));
+click('pins-clear', () => setPins([]));
+input('guide').onchange = () => { guide.enabled = input('guide').checked; guide.reset(); };
+input('guide-vol').value = String(guide.volume);
+input('guide-vol').oninput = () => { guide.volume = Number(input('guide-vol').value); };
+
+addEventListener('keydown', e => {
+  const el = e.target as HTMLElement;
+  if (!player || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+  if (el.matches('textarea,select,input:not([type=range],[type=checkbox])')) return;
+  const keys: Record<string, () => void> = {
+    ' ': togglePlay, ArrowLeft: () => jump(player!.position() - 5), ArrowRight: () => jump(player!.position() + 5),
+    '[': () => setEdge('a'), ']': () => setEdge('b'), '-': () => setSpeed(song!.speed - 5), '=': () => setSpeed(song!.speed + 5), '+': () => setSpeed(song!.speed + 5),
+  };
+  if (!keys[e.key] || (el.matches('[type=range]') && e.key.startsWith('Arrow'))) return;
+  e.preventDefault();
+  keys[e.key]();
+});
+// Space is play/pause everywhere, so stop a focused button from also firing on key-up.
+addEventListener('keyup', e => { if (e.key === ' ' && player && (e.target as HTMLElement).matches('button') && !document.querySelector('dialog[open]')) e.preventDefault(); });
+
+let dragDepth = 0;
+addEventListener('dragenter', () => { dragDepth++; document.body.classList.add('dragging'); });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove('dragging');
+  const file = e.dataTransfer?.files[0];
+  if (!file) return;
+  if (!/\.(gp\w?|gpx|xml|musicxml|mxl|txt|tab)$/i.test(file.name)) void openFile(file);
+  else if (song) void openTabFile(file);
+  else notify('Open the song first, then drop its tab.');
+});
+
+function route(): void {
+  const shared = parseShareHash(location.hash);
+  if (shared) void openYouTube(shared.videoId, shared); else if (!song) void showLibrary();
+}
+addEventListener('hashchange', route);
+route();

@@ -1,0 +1,62 @@
+// Drives tab import, syncing, tab notes and saved songs in Chrome.
+import * as alphaTab from '@coderline/alphatab';
+import { openSong, seekTo as clickAt, slide as setSlider } from './fixtures.mjs';
+import { check, finish, launch, seconds, serve, shot } from './lib.mjs';
+
+function score() {
+  const settings = new alphaTab.Settings(), imp = new alphaTab.importer.AlphaTexImporter();
+  // 120 bpm 4/4: every bar lasts 2 s. Bars 1-2 repeat, so bar 3 starts at 8 s.
+  imp.initFromString('\\title "Test" \\tempo 120 \\track "Vox" 3.3.4 r r r | r.1 | r.1 | r.1 \\track "Lead" \\ro 5.1.4 6.1 7.1 8.1 | \\rc 2 1.2.4 2.2 3.2 4.2 | 9.3.4 10.3 11.3 12.3 | 5.4.4 6.4 7.4 8.4', settings);
+  return Buffer.from(new alphaTab.exporter.Gp7Exporter().export(imp.readScore(), settings));
+}
+const TEXT = ['Riff', ...['e|--0--2--3--5--|', 'B|--------------|', 'G|--------------|', 'D|--------------|', 'A|--------------|', 'E|--------------|'], '', 'Verse', ...['G|--------------|', 'D|--------------|', 'A|--3--3--5--5--|', 'E|--------------|']].join('\n');
+
+const server = await serve();
+const { browser, page, errors } = await launch();
+const wait = ms => page.waitForTimeout(ms);
+const slide = (id, v) => setSlider(page, id, v), seekTo = t => clickAt(page, t);
+
+try {
+  await page.goto(server.url);
+  await openSong(page);
+  await page.setInputFiles('#tab-file', { name: 'test.gp', mimeType: 'application/octet-stream', buffer: score() });
+  await page.waitForSelector('#tab-host svg'); await wait(1200);
+  check('picks the fretted track that exists', await page.locator('#track option').count() === 2);
+  await page.selectOption('#track', '1'); await wait(1200);
+  const cursor = () => page.evaluate(() => { const r = document.querySelector('.at-cursor-beat').getBoundingClientRect(), h = document.getElementById('tab-host').getBoundingClientRect(); return { x: r.x - h.x, y: r.y - h.y }; });
+  await seekTo(1); await wait(500); const c1 = await cursor();
+  await seekTo(9); await wait(500); const c9 = await cursor();
+  await seekTo(5); await wait(500); const c5 = await cursor();
+  check('score cursor follows the song', c9.x !== c1.x || c9.y !== c1.y, JSON.stringify([c1, c9]));
+  check('score cursor goes back for a repeat', Math.abs(c5.x - c1.x) < 12 && c5.y === c1.y, JSON.stringify([c1, c5]));
+  // Sync: pause at 6 s and say "this is bar 1", so everything shifts by 6 s.
+  await page.click('#sync'); await seekTo(6); await wait(400); await page.click('#pin-start'); await seekTo(7); await wait(500);
+  const s7 = await cursor();
+  check('a sync point shifts the tab', Math.abs(s7.x - c1.x) < 12 && s7.y === c1.y, JSON.stringify([c1, s7]));
+  await shot(page, 'score');
+  await page.click('#sync');
+  // Guide notes: lead note 5.1 is A4 (440 Hz) at the start of bar 1, now 6 s in; mute the song to hear only them.
+  await slide('#volume', 0); await page.check('#guide'); await seekTo(5.9); await page.click('#play'); await wait(430);
+  const g = await page.evaluate(() => window.__peak());
+  await page.click('#play');
+  const near = [1, 2, 3].some(h => Math.abs(1200 * Math.log2(g.hz / (440 * h))) < 40);
+  check('tab notes sound in time and in tune', near && g.db > -70, `${g.hz.toFixed(1)} Hz, ${g.db.toFixed(0)} dB`);
+  await slide('#volume', 0.9); await wait(600);
+
+  await page.reload(); await page.click('#songs .name'); await page.waitForFunction(() => document.getElementById('play').textContent === 'Play');
+  await page.waitForSelector('#tab-host svg');
+  check('song, tab and sync points survive a reload', await page.locator('#pins .chip').count() === 1 && await page.inputValue('#track') === '1');
+  page.on('dialog', d => d.accept());
+  await page.click('#tab-remove');
+  await page.fill('#tab-text', TEXT); await page.click('#tab-paste'); await seekTo(20); await wait(400);
+  check('text tab follows the song', (await page.locator('.system.active').textContent()).includes('A|--3'));
+  await page.locator('.system').first().click(); await wait(400);
+  check('clicking a text tab seeks', await seconds(page) < 15);
+  await shot(page, 'text');
+  check('search uses the cleaned title', (await page.inputValue('#tab-query')) === 'Test Song');
+  await page.setViewportSize({ width: 390, height: 800 }); await wait(300);
+  check('fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: 'e2e/out/phone.png', fullPage: true });
+  check('no page errors', !errors.length, errors.join(' | '));
+} catch (err) { check('run completed', false, err.message); await shot(page, 'crash-tabs'); }
+await browser.close(); server.close(); finish();

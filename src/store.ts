@@ -1,0 +1,47 @@
+import type { Loop, Pin, Trainer } from './timeline';
+
+export interface TabDoc { kind: 'score' | 'text'; name: string; data: Uint8Array | string; track: number; pins: Pin[] }
+export interface Section extends Loop { name: string }
+/** Everything remembered about a song. The audio itself lives in a separate store so settings save cheaply. */
+export interface Song {
+  id: string; title: string; kind: 'file' | 'youtube'; videoId?: string; opened: number;
+  speed: number; semitones: number; cents: number; volume: number;
+  loop: Loop | null; sections: Section[]; trainer: Trainer; tab: TabDoc | null;
+}
+
+export function newSong(init: Pick<Song, 'id' | 'title' | 'kind'> & Partial<Song>): Song {
+  return {
+    opened: Date.now(), speed: 100, semitones: 0, cents: 0, volume: 0.9, loop: null, sections: [],
+    trainer: { from: 60, to: 100, step: 5, every: 2 }, tab: null, ...init,
+  };
+}
+
+let db: Promise<IDBDatabase> | undefined;
+function open(): Promise<IDBDatabase> {
+  db ??= new Promise((resolve, reject) => {
+    const r = indexedDB.open('woodshed', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('songs', { keyPath: 'id' }); r.result.createObjectStore('audio'); };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  return db;
+}
+async function run<T>(stores: string[], mode: IDBTransactionMode, fn: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
+  const tx = (await open()).transaction(stores, mode);
+  const req = fn(tx);
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = tx.onabort = () => reject(tx.error ?? req.error);
+  });
+}
+
+export const listSongs = async (): Promise<Song[]> =>
+  (await run<Song[]>(['songs'], 'readonly', tx => tx.objectStore('songs').getAll())).sort((a, b) => b.opened - a.opened);
+export const getSong = (id: string) => run<Song | undefined>(['songs'], 'readonly', tx => tx.objectStore('songs').get(id));
+export const saveSong = (song: Song) => run(['songs'], 'readwrite', tx => tx.objectStore('songs').put(song));
+export const getAudio = (id: string) => run<Blob | undefined>(['audio'], 'readonly', tx => tx.objectStore('audio').get(id));
+export const saveAudio = (id: string, blob: Blob) => run(['audio'], 'readwrite', tx => tx.objectStore('audio').put(blob, id));
+export const deleteSong = (id: string) => run(['songs', 'audio'], 'readwrite', tx => {
+  tx.objectStore('audio').delete(id);
+  return tx.objectStore('songs').delete(id);
+});

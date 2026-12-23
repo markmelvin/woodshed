@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="description" content="Slow songs down, retune them, loop the hard part and follow the tab.">
+<title>Woodshed</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header>
+  <button id="home" class="brand" title="Your songs">Woodshed</button>
+  <input id="title" aria-label="Song title" hidden>
+  <button id="share" hidden>Copy link</button>
+</header>
+<p id="notice" role="alert" hidden><span></span><button aria-label="Dismiss">×</button></p>
+
+<main id="library">
+  <h1>Learn it slow. Play it at speed.</h1>
+  <p class="lede">Slow a song down without changing its pitch, retune it to match your guitar, loop the hard bars and follow the tab.</p>
+  <div class="open">
+    <label id="drop" class="drop"><input id="file" type="file" accept="audio/*,video/mp4,video/webm,.flac,.m4a,.opus"><strong>Open a song file</strong><span>or drop it here. It stays on this device.</span></label>
+    <form id="yt-form"><label for="yt-url"><strong>Practise from YouTube</strong></label><div class="row"><input id="yt-url" placeholder="Paste a video link" autocomplete="off"><button class="primary">Open</button></div></form>
+  </div>
+  <section id="recent" hidden><h2>Your songs</h2><ul id="songs"></ul></section>
+</main>
+
+<main id="practice" hidden>
+  <div id="stage"><div id="video" hidden></div><canvas id="wave" aria-label="Song timeline. Click to jump, drag to loop."></canvas></div>
+  <div class="deck">
+    <div class="transport">
+      <button id="back" title="Back 5 seconds (←)">−5s</button>
+      <button id="play" class="primary" title="Play or pause (space)">Play</button>
+      <button id="fwd" title="Forward 5 seconds (→)">+5s</button>
+      <output id="clock">0:00.0</output>
+      <label class="vol">Volume <input id="volume" type="range" min="0" max="1" step="0.01"></label>
+    </div>
+    <div class="control">
+      <div class="head"><label for="speed">Speed</label><output id="speed-out"></output></div>
+      <input id="speed" type="range" min="25" max="150" step="1">
+      <div class="row" id="speed-presets"></div>
+    </div>
+    <div class="control">
+      <div class="head"><span>Pitch</span><output id="pitch-out"></output></div>
+      <div class="row"><button id="pitch-down" aria-label="Down a semitone">♭ −1</button><button id="pitch-up" aria-label="Up a semitone">♯ +1</button><button id="pitch-reset">Reset</button></div>
+      <label class="fine">Fine <input id="cents" type="range" min="-50" max="50" step="1"> <output id="cents-out"></output></label>
+      <p class="hint" id="pitch-hint"></p>
+    </div>
+    <div class="control">
+      <div class="head"><span>Loop</span><output id="loop-out"></output></div>
+      <div class="row"><button id="set-a" title="[">Start here</button><button id="set-b" title="]">End here</button><button id="loop-clear">Clear</button><button id="loop-save">Save…</button></div>
+      <div class="row"><button id="zoom-loop">Zoom to loop</button><button id="zoom-all">Whole song</button></div>
+      <div class="row" id="sections"></div>
+    </div>
+    <div class="control">
+      <div class="head"><label><input id="trainer" type="checkbox"> Speed trainer</label><output id="trainer-out"></output></div>
+      <p class="trainer">From <input id="tr-from" type="number" min="25" max="150">% to <input id="tr-to" type="number" min="25" max="150">%, up <input id="tr-step" type="number" min="1" max="50">% every <input id="tr-every" type="number" min="1" max="50"> loops</p>
+    </div>
+  </div>
+
+  <section id="tab-panel">
+    <div class="tab-bar">
+      <h2>Tab</h2>
+      <span id="tab-name"></span>
+      <select id="track" aria-label="Instrument" hidden></select>
+      <button id="sync" aria-pressed="false" hidden>Sync to song</button>
+      <label id="guide-wrap" hidden><input id="guide" type="checkbox"> Play tab notes <input id="guide-vol" type="range" min="0" max="1" step="0.01" aria-label="Tab notes volume"></label>
+      <button id="tab-remove" hidden>Remove tab</button>
+    </div>
+    <div id="sync-panel" hidden>
+      <p>Play the song. When you hear a note you can spot in the tab, pause there and click that note. Do it once near the start and once near the end; add more wherever the band drifts.</p>
+      <div class="row"><button id="pin-start">Tab starts here</button><button id="nudge-back">Tab 50 ms earlier</button><button id="nudge-fwd">Tab 50 ms later</button><button id="pins-clear">Clear sync points</button></div>
+      <div class="row" id="pins"></div>
+    </div>
+    <div id="tab-find">
+      <div>
+        <h3>1. Find it</h3>
+        <div class="row"><input id="tab-query" aria-label="Song to search for"><select id="tab-inst" aria-label="Instrument"><option value="guitar">Guitar</option><option value="bass">Bass</option></select></div>
+        <ul id="tab-links"></ul>
+      </div>
+      <div>
+        <h3>2. Bring it in</h3>
+        <label class="drop small"><input id="tab-file" type="file" accept=".gp,.gpx,.gp3,.gp4,.gp5,.xml,.musicxml,.mxl,.txt,.tab"><strong>Open a tab file</strong><span>Guitar Pro, MusicXML or text. Dropping it on the page works too.</span></label>
+        <textarea id="tab-text" rows="5" placeholder="…or paste a text tab here&#10;e|-----0-2-|&#10;B|---3-----|" spellcheck="false"></textarea>
+        <button id="tab-paste">Use pasted tab</button>
+      </div>
+    </div>
+    <div id="tab-scroll" hidden><div id="tab-host"></div></div>
+  </section>
+</main>
+
+<dialog id="retune">
+  <h2>Change the pitch of a YouTube video</h2>
+  <p>YouTube can slow a video down but not retune it, so Woodshed listens to the video's tab and shifts it live.</p>
+  <ol>
+    <li><button id="rt-open">Open the player window</button> <span id="rt-open-state"></span></li>
+    <li><button id="rt-share" class="primary" disabled>Share its sound</button><br>In the box that appears, choose the <b>Woodshed player</b> tab and keep <b>Also share tab audio</b> on.</li>
+  </ol>
+  <p class="error" id="rt-error"></p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
