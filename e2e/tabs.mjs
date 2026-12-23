@@ -1,6 +1,6 @@
 // Drives tab import, syncing, tab notes and saved songs in Chrome.
 import * as alphaTab from '@coderline/alphatab';
-import { openSong, seekTo as clickAt, slide as setSlider } from './fixtures.mjs';
+import { openSong, seekTo as clickAt, slide as setSlider, TEXT } from './fixtures.mjs';
 import { check, finish, launch, seconds, serve, shot } from './lib.mjs';
 
 function score() {
@@ -9,10 +9,10 @@ function score() {
   imp.initFromString('\\title "Test" \\tempo 120 \\track "Vox" 3.3.4 r r r | r.1 | r.1 | r.1 \\track "Lead" \\ro 5.1.4 6.1 7.1 8.1 | \\rc 2 1.2.4 2.2 3.2 4.2 | 9.3.4 10.3 11.3 12.3 | 5.4.4 6.4 7.4 8.4', settings);
   return Buffer.from(new alphaTab.exporter.Gp7Exporter().export(imp.readScore(), settings));
 }
-const TEXT = ['Riff', ...['e|--0--2--3--5--|', 'B|--------------|', 'G|--------------|', 'D|--------------|', 'A|--------------|', 'E|--------------|'], '', 'Verse', ...['G|--------------|', 'D|--------------|', 'A|--3--3--5--5--|', 'E|--------------|']].join('\n');
 
 const server = await serve();
 const { browser, page, errors } = await launch();
+const paste = async () => { await page.click('#tab-paste'); await page.click('#original'); };
 const wait = ms => page.waitForTimeout(ms);
 const slide = (id, v) => setSlider(page, id, v), seekTo = t => clickAt(page, t);
 
@@ -49,7 +49,7 @@ try {
   check('song, tab and sync points survive a reload', await page.locator('#pins .chip').count() === 1 && await page.inputValue('#track') === '1');
   page.on('dialog', d => d.accept());
   await page.click('#tab-remove');
-  await page.fill('#tab-text', TEXT); await page.click('#tab-paste'); await seekTo(20); await wait(400);
+  await page.fill('#tab-text', TEXT); await paste(); await seekTo(20); await wait(400);
   check('text tab follows the song', (await page.locator('.system.active').textContent()).includes('A|--3'));
   await page.locator('.system').first().click(); await wait(400);
   check('clicking a text tab seeks', await seconds(page) < 15);
@@ -57,7 +57,7 @@ try {
   check('search uses the cleaned title', (await page.inputValue('#tab-query')) === 'Test Song');
   // Repeats: line 1 is marked x2, so the unrolled order is 1 1 2 over 30 s.
   await page.click('#tab-remove');
-  await page.fill('#tab-text', TEXT.replace('B|--------------|', 'B|--------------| x2')); await page.click('#tab-paste');
+  await page.fill('#tab-text', TEXT.replace('B|--------------|', 'B|--------------| x2')); await paste();
   const at = async t => { await seekTo(t); await wait(350); return [(await page.locator('.system.active').textContent()).includes('A|--3') ? 2 : 1, await page.locator('.pass').first().textContent()].join(' '); };
   const passes = [await at(5), await at(15), await at(25)];
   check('a line marked x2 is played twice', passes.join('|') === '1 now 1 of 2|1 now 2 of 2|2 ', passes.join('|'));
@@ -67,7 +67,7 @@ try {
   await page.click('#sync'); await seekTo(25); await wait(300); await page.locator('.system').nth(1).click({ position: { x: 20, y: 20 } });
   const before = await at(26); await page.locator('.repeats select').nth(1).selectOption('4'); const later = await at(26);
   check('changing a repeat keeps sync points on their notes', before.startsWith('2') && later.startsWith('2'), `${before}|${later}`);
-  await page.reload(); await page.click('#songs .name'); await page.waitForSelector('.system');
+  await page.reload(); await page.click('#songs .name'); await page.waitForSelector('#original:visible'); await page.click('#original');
   check('corrected repeats are saved', await page.locator('.repeats select').nth(1).inputValue() === '4');
   await page.waitForSelector('#play:not(:disabled)'); await seekTo(20); await wait(300); await page.keyboard.press('Home'); await wait(300);
   check('Home goes to the start', await seconds(page) === 0);
@@ -76,7 +76,7 @@ try {
   // Sections: verse, chorus, then a bare [Chorus]; 30 s over 3 steps.
   await page.click('#tab-remove');
   const [riff, verse] = TEXT.split('\n\nVerse\n');
-  await page.fill('#tab-text', `[Verse]\n${riff.slice(5)}\n\n[Chorus]\n${verse}\n\n[Chorus]\nla la la`); await page.click('#tab-paste');
+  await page.fill('#tab-text', `[Verse]\n${riff.slice(5)}\n\n[Chorus]\n${verse}\n\n[Chorus]\nla la la`); await paste();
   const replay = async t => { await seekTo(t); await wait(350); return [(await page.locator('.system.active').textContent()).includes('A|--3') ? 'chorus' : 'verse', await page.locator('.replay.playing').count()].join(' '); };
   const parts = [await replay(5), await replay(15), await replay(25)];
   check('a bare [Chorus] replays the chorus', parts.join('|') === 'verse 0|chorus 0|chorus 1', parts.join('|'));

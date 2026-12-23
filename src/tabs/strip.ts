@@ -1,0 +1,158 @@
+import type { TimeMap } from '../timeline';
+import type { Waveform } from '../waveform';
+import type { LineNote, TabLine } from './line';
+
+const TOP = 20, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8';
+
+/** The tab as one line under the waveform, on the same time axis. Click a note to use it, drag it to where it sounds. */
+export class TabStrip {
+  onpick = (_s: number) => {};
+  /** A note is being dragged to a time; `near` = how close a sync point must be to count as the same note. */
+  ondrag = (_note: LineNote, _t: number, _near: number) => {};
+  ondrop = (_commit: boolean) => {};
+  /** Double click on a note that holds a sync point. */
+  onrelease = (_note: LineNote, _near: number) => {};
+  /** Moves a dragged time onto a sound. */
+  snap = (t: number, _reach: number) => t;
+  /** Sync points, in the tab's own units. */
+  pins: number[] = [];
+  private line: TabLine | null = null;
+  private map: TimeMap | null = null;
+  private held: { note: LineNote; x: number; offset: number; moved: boolean } | null = null;
+  private readonly g: CanvasRenderingContext2D;
+
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly wave: Waveform) {
+    this.g = canvas.getContext('2d')!;
+    // Registered before the waveform's own gestures, which then handle everything that is not a note.
+    canvas.addEventListener('pointerdown', e => {
+      const note = e.button === 0 ? this.noteAt(e.offsetX, e.offsetY) : null;
+      if (!note) return;
+      e.stopImmediatePropagation();
+      canvas.setPointerCapture(e.pointerId);
+      this.held = { note, x: e.offsetX, offset: this.x(note) - e.offsetX, moved: false };
+    });
+    canvas.addEventListener('pointermove', e => {
+      const h = this.held;
+      if (!h) {
+        if (!e.buttons && this.noteAt(e.offsetX, e.offsetY)) { e.stopImmediatePropagation(); canvas.style.cursor = 'grab'; }
+        return;
+      }
+      e.stopImmediatePropagation();
+      if (!h.moved && Math.abs(e.offsetX - h.x) < 5) return;
+      if (!h.moved) { h.moved = true; this.wave.held = true; canvas.style.cursor = 'grabbing'; }
+      const t = this.wave.time(e.offsetX + h.offset), reach = this.wave.time(e.offsetX + h.offset + 9) - t;
+      const to = e.altKey ? t : this.snap(t, reach);
+      this.ondrag(h.note, to, this.near(h.note));
+      this.wave.guide = this.map!.toAudio(h.note.at);
+    });
+    canvas.addEventListener('pointerup', e => {
+      const h = this.held;
+      if (!h) return;
+      e.stopImmediatePropagation();
+      if (h.moved) this.end(true); else { this.held = null; this.onpick(h.note.s); }
+    });
+    canvas.addEventListener('pointercancel', () => { if (this.held) this.end(false); });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && this.held?.moved) this.end(false); });
+    canvas.addEventListener('dblclick', e => { const n = this.noteAt(e.offsetX, e.offsetY); if (n && this.pinned(n)) this.onrelease(n, this.near(n)); });
+    wave.listen(canvas);
+  }
+  private end(commit: boolean): void { this.held = null; this.wave.held = false; this.wave.guide = null; this.canvas.style.cursor = ''; this.ondrop(commit); }
+
+  show(line: TabLine | null): void {
+    this.line = line;
+    this.canvas.hidden = !line;
+    if (line) this.canvas.style.height = `${TOP + line.rows * ROW + BOTTOM}px`;
+  }
+  setMap(map: TimeMap, pins: number[]): void { this.map = map; this.pins = pins; }
+  /** Seconds that fit on screen with the numbers comfortably apart. */
+  readableSpan(at: number): number {
+    if (!this.line || !this.map) return 10;
+    const width = this.canvas.clientWidth, perNote = this.line.spacing() / this.map.slopeAt(at);
+    return Math.min(16, Math.max(3, width / 20 * perNote));
+  }
+  private near(n: LineNote): number { return this.line!.column(n.s) * 1.3; }
+  private pinned(n: LineNote): boolean { const near = this.near(n); return this.pins.some(p => Math.abs(p - n.s) <= near); }
+  private x(n: { at: number }): number { return this.wave.x(this.map!.toAudio(n.at)); }
+  private y(n: LineNote): number { return TOP + ROW * (n.row + 0.5 + (this.line!.rows - n.rows) / 2); }
+  private readable(): boolean {
+    const { a, b } = this.wave.range;
+    return this.line!.spacing() / this.map!.slopeAt((a + b) / 2) / (b - a) * this.canvas.clientWidth >= 7;
+  }
+  private noteAt(x: number, y: number): LineNote | null {
+    if (!this.line || !this.map || !this.wave.duration || !this.readable()) return null;
+    let best: LineNote | null = null, score = 14;
+    for (const n of this.visible(this.line.notes)) {
+      const dx = Math.abs(this.x(n) - x), dy = Math.abs(this.y(n) - y);
+      if (dx <= 11 && dy <= ROW / 2 + 1 && dx + dy / 4 < score) { best = n; score = dx + dy / 4; }
+    }
+    return best;
+  }
+  private visible(list: LineNote[]): LineNote[] {
+    const { a, b } = this.wave.range, pad = (b - a) * 0.02, l = this.line!;
+    return list.slice(l.indexAt(this.map!.toTab(a - pad), list), l.indexAt(this.map!.toTab(b + pad), list));
+  }
+
+  draw(pos: number): void {
+    const { canvas, g, line, map, wave } = this;
+    if (!line || !map) return;
+    const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#27302b'; g.fillRect(0, 0, w, h);
+    if (!wave.duration || !w) return;
+    const readable = this.readable(), font = (px: number, weight = 600) => { g.font = `${weight} ${px}px system-ui, sans-serif`; };
+    const from = Math.max(0, this.x({ at: 0 })), to = Math.min(w, this.x({ at: line.total }));
+    g.textBaseline = 'middle'; g.textAlign = 'left';
+
+    line.sections.forEach((s, i) => {
+      const a = this.x({ at: s.from }), b = this.x({ at: s.to });
+      if (b < 0 || a > w) return;
+      g.fillStyle = i % 2 ? '#35423b' : '#2e3933';
+      g.fillRect(a, 0, b - a, readable ? TOP - 3 : h);
+      g.fillStyle = '#5c6b63'; g.fillRect(a, 0, 1, readable ? TOP - 3 : h);
+      // The name stays in view while its section scrolls past.
+      font(12);
+      const left = Math.max(a + 6, readable ? GUTTER + 6 : 6), room = b - left - 4;
+      if (s.name && room > 14) { g.save(); g.beginPath(); g.rect(left, 0, room, TOP); g.clip(); g.fillStyle = '#dfe6e1'; g.fillText(s.name, left, (TOP - 3) / 2 + 1); g.restore(); }
+    });
+    if (wave.loop) { g.fillStyle = 'rgba(224,165,38,.16)'; g.fillRect(wave.x(wave.loop.a), 0, wave.x(wave.loop.b) - wave.x(wave.loop.a), h); }
+
+    g.fillStyle = '#55635b';
+    const shown = this.visible(line.notes);
+    if (readable) {
+      for (let r = 0; r < line.rows; r++) g.fillRect(from, Math.round(TOP + ROW * (r + 0.5)), to - from, 1);
+      g.fillStyle = '#7c8b82';
+      for (const at of [...line.bars, line.total]) { const x = this.x({ at }); if (x > -2 && x < w + 2) g.fillRect(Math.round(x) - 7, TOP + ROW / 2, 1, (line.rows - 1) * ROW + 1); }
+    }
+    const now = line.notes[line.indexAt(map.toTab(pos) + 0.002) - 1]?.at ?? -1;
+    if (!readable) {
+      for (const n of shown) { g.fillStyle = n.at <= now ? '#6fae90' : '#a9b5ae'; g.fillRect(this.x(n) - 0.75, this.y(n) - 2, 1.5, 4); }
+    } else {
+      g.textAlign = 'center';
+      font(11, 500);
+      for (const m of this.visible(line.marks)) {
+        const x = this.x(m), y = this.y(m);
+        g.fillStyle = '#27302b'; g.fillRect(x - 4, y - 6, 8, 12);
+        g.fillStyle = '#a9b5ae'; g.fillText(m.text, x, y + 0.5);
+      }
+      font(14, 700);
+      for (const n of shown) {
+        const x = this.x(n), y = this.y(n), half = g.measureText(n.text).width / 2 + 2, pinned = this.pinned(n), held = this.held?.moved && this.held.note === n;
+        g.fillStyle = held || pinned ? PIN : n.at === now ? '#e0a526' : '#27302b';
+        g.beginPath(); g.roundRect(x - half - 1, y - 9, half * 2 + 2, 18, 4); g.fill();
+        g.fillStyle = held || pinned || n.at === now ? '#1d2420' : n.at < now ? '#a5e3c6' : '#fff';
+        g.fillText(n.text, x, y + 0.5);
+      }
+    }
+    g.fillStyle = PIN;
+    for (const p of this.pins) g.fillRect(this.x({ at: line.toBars(p) }) - 0.5, 0, 1, h);
+    if (wave.guide !== null) { g.fillStyle = '#fff'; g.fillRect(wave.x(wave.guide) - 0.5, 0, 1, h); }
+    if (wave.loop) { g.fillStyle = '#e0a526'; for (const t of [wave.loop.a, wave.loop.b]) g.fillRect(wave.x(t) - 1.5, 0, 3, h); }
+    g.fillStyle = '#fff'; g.fillRect(wave.x(pos) - 1, 0, 2, h);
+    if (readable && line.names.some(Boolean)) {
+      g.fillStyle = 'rgba(29,36,32,.92)'; g.fillRect(0, TOP - 3, GUTTER, h);
+      font(12); g.textAlign = 'center'; g.fillStyle = '#a9b5ae';
+      line.names.forEach((n, r) => g.fillText(n, GUTTER / 2, TOP + ROW * (r + 0.5) + 0.5));
+    }
+  }
+}

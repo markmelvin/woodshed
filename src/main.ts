@@ -7,7 +7,10 @@ import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong,
 import { movePins, playOrder } from './tabs/repeats';
 import { Guide } from './tabs/guide';
 import type { TabView } from './tabs/tabview';
-import { addPin, formatTime, TimeMap, trainerSpeed, type Loop } from './timeline';
+import { findOnsets, nearest } from './onsets';
+import { TabStrip } from './tabs/strip';
+import type { TextTab } from './tabs/text-tab';
+import { addPin, formatTime, placePin, TimeMap, trainerSpeed, type Loop } from './timeline';
 import { computeWave } from './peaks';
 import { Waveform } from './waveform';
 
@@ -34,6 +37,8 @@ let jumpedAt = 0;
 let session = 0;
 const guide = new Guide();
 const wave = new Waveform($<HTMLCanvasElement>('wave'), $<HTMLCanvasElement>('overview'));
+const strip = new TabStrip($<HTMLCanvasElement>('strip'), wave);
+let onsets: number[] = [];
 
 // ---------- messages and saving ----------
 function notify(message: string): void { $('notice').hidden = !message; $('notice').querySelector('span')!.textContent = message; }
@@ -75,7 +80,8 @@ function closeSong(): void {
   tab?.destroy(); tab = null;
   $('tab-host').replaceChildren();
   player?.destroy(); player = null;
-  song = null; songAudio = null;
+  song = null; songAudio = null; onsets = [];
+  strip.show(null);
   wave.wave = null; wave.duration = 0; wave.loop = null; wave.pins = [];
   input('trainer').checked = false;
   setSyncing(false);
@@ -163,6 +169,7 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
       catch { throw new Error('This browser cannot decode that file. Try an MP3, WAV, FLAC or M4A.'); }
       if (mine !== session) return false;
       wave.wave = computeWave(buffer);
+      onsets = findOnsets(buffer);
       loaded = await FilePlayer.create(buffer);
     } else {
       const yt = await YouTubePlayer.create($('video'), next.videoId!);
@@ -179,6 +186,7 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
   player.onchange = () => { wave.setDuration(player?.duration ?? 0); rebuildMap(); renderTransport(); };
   $<HTMLButtonElement>('play').disabled = false;
   wave.setDuration(player.duration);
+  rebuildMap();
   if (song.loop && song.loop.a >= player.duration && player.duration) song.loop = null;
   if (player instanceof YouTubePlayer && pitch()) {
     song.semitones = 0; song.cents = 0;
@@ -215,6 +223,7 @@ function setLoop(loop: Loop | null): void {
 }
 function jump(t: number): void {
   if (!player) return;
+  tapNext = null;
   jumpedAt = performance.now();
   const to = clamp(t, 0, Math.max(0, player.duration - 0.05));
   player.seek(to);
@@ -359,6 +368,8 @@ function renderLinks(): void {
 async function openTab(doc: TabDoc | null): Promise<void> {
   const mine = session;
   guide.reset();
+  strip.show(null); undone = []; tapNext = null;
+  showOriginal(false);
   tab?.destroy(); tab = null;
   $('tab-host').replaceChildren();
   const show = (on: boolean) => {
@@ -367,12 +378,12 @@ async function openTab(doc: TabDoc | null): Promise<void> {
     $('tab-name').textContent = on ? doc!.name : '';
   };
   show(!!doc);
-  $('track').hidden = $('guide-wrap').hidden = true;
+  $('track').hidden = $('guide-wrap').hidden = $('original').hidden = $('undo').hidden = $('tap').hidden = true;
   setSyncing(false);
   if (doc) {
     try {
       // The score engine is large, so only load it when a score is opened.
-      const view = doc.kind === 'score'
+      const view: TabView = doc.kind === 'score'
         ? new (await import('./tabs/score-tab')).ScoreTab($('tab-host'), $('tab-scroll'), doc.data as Uint8Array, doc.track)
         : await openTextTab(doc);
       if (mine !== session) { view.destroy(); return; }
@@ -383,9 +394,23 @@ async function openTab(doc: TabDoc | null): Promise<void> {
       select.value = String(view.shown);
       select.hidden = view.tracks.length < 2;
       $('guide-wrap').hidden = doc.kind !== 'score';
+      $('original').hidden = $('tap').hidden = !view.line;
+      $('tab-scroll').hidden = !!view.line;
+      if (view.line) { strip.show(view.line); zoomToTab = true; }
     } catch (e) { $('tab-host').replaceChildren(); show(false); if (song && song.tab === doc) song.tab = null; throw e; }
   }
+  $('wave-hint').textContent = tab?.line ? 'Click to jump, drag to loop. Drag a tab note to where you hear it.' : 'Click to jump, drag to loop';
+  $('sync-how').textContent = tab?.line
+    ? 'Drag any note until it sits under its sound. The first one places the tab, the second sets its tempo, and more follow a band that drifts. Or go to where you hear a note, then click that note. Or press T on the first beat of each bar while the song plays.'
+    : 'Play the song. When you hear a note you can spot in the tab, pause there and click that note. Do it once near the start and once near the end; add more wherever the band drifts.';
+  if (doc && tab?.line) doc.pins = doc.pins.map(p => ({ t: p.t, s: settle(p.s) }));
   rebuildMap(); renderPins();
+}
+function showOriginal(on: boolean): void {
+  $('original').setAttribute('aria-pressed', String(on));
+  if (!tab?.line) return;
+  $('tab-scroll').hidden = !on;
+  if (on) (tab as TextTab).show();
 }
 async function openTextTab(doc: TabDoc): Promise<TabView> {
   const { TextTab } = await import('./tabs/text-tab');
@@ -407,6 +432,8 @@ async function openTextTab(doc: TabDoc): Promise<TabView> {
     doc.replays = view.replays;
     const pins = movePins(doc.pins, order, view.order);
     order = view.order;
+    undone = [];
+    strip.show(view.line);
     describe();
     setPins(pins);
   };
@@ -423,21 +450,34 @@ async function openTabFile(file: File): Promise<void> {
   if (/\.(txt|tab)$/i.test(file.name)) await useTab('text', file.name, await file.text());
   else await useTab('score', file.name, new Uint8Array(await file.arrayBuffer()));
 }
-function rebuildMap(): void {
-  map = new TimeMap(song?.tab?.pins ?? [], tab?.defaultSlope(player?.duration ?? 0) ?? 1);
-  wave.pins = song?.tab?.pins.map(p => p.t) ?? [];
+function rebuildMap(pins?: TabDoc['pins']): void {
+  const all = pins ?? song?.tab?.pins ?? [], timed: TabDoc['pins'] = [];
+  // Points saved in the padding around a bar line can share a musical position; two at once would mean no time passes.
+  for (const p of all) { const s = toMusic(p.s); if (!timed.length || s > timed.at(-1)!.s + 1e-6) timed.push({ t: p.t, s }); }
+  map = new TimeMap(timed, tab?.defaultSlope(player?.duration ?? 0) ?? 1);
+  wave.pins = all.map(p => p.t);
+  strip.setMap(map, all.map(p => p.s));
 }
-function setPins(pins: TabDoc['pins']): void {
+/** Sync points are saved in the tab's units; time runs evenly in musical ones (bars, for a text tab). */
+const toMusic = (s: number) => tab?.line?.toBars(s) ?? s;
+const fromMusic = (m: number) => tab?.line?.toLines(m) ?? m;
+/** One spelling for each musical moment: a bar line, its padding and the note after them are the same place. */
+const settle = (s: number) => fromMusic(toMusic(s));
+let undone: TabDoc['pins'][] = [];
+let zoomToTab = false;
+function setPins(pins: TabDoc['pins'], undoable = false): void {
   if (!song?.tab) return;
+  if (undoable) undone = [...undone.slice(-49), song.tab.pins];
   song.tab.pins = pins;
   rebuildMap(); renderPins(); guide.reset(); save();
 }
 function renderPins(): void {
   const pins = song?.tab?.pins ?? [];
+  $('undo').hidden = !undone.length;
   $('pins').replaceChildren(...pins.map(p => {
     const chip = document.createElement('span');
     chip.className = 'chip';
-    const x = button('×', () => setPins(pins.filter(q => q !== p)));
+    const x = button('×', () => setPins(pins.filter(q => q !== p), true));
     x.setAttribute('aria-label', `Delete sync point at ${formatTime(p.t)}`);
     chip.append(button(formatTime(p.t), () => jump(p.t), 'Jump to this sync point'), x);
     return chip;
@@ -447,14 +487,37 @@ function setSyncing(on: boolean): void {
   $('sync-panel').hidden = !on;
   $('sync').setAttribute('aria-pressed', String(on));
   document.body.classList.toggle('syncing', on);
+  tapNext = null;
 }
 const syncing = () => !$('sync-panel').hidden;
 function onPick(s: number): void {
   if (!player || !song?.tab) return;
-  if (syncing()) setPins(addPin(song.tab.pins, { t: player.position(), s }));
-  else jump(map.toAudio(s));
+  if (syncing()) setPins(addPin(song.tab.pins, { t: player.position(), s: settle(s) }), true);
+  else jump(map.toAudio(toMusic(s)));
 }
-const nudge = (dt: number) => setPins((song?.tab?.pins.length ? song.tab.pins : [{ t: 0, s: 0 }]).map(p => ({ ...p, t: p.t + dt })));
+function undoSync(): void { const last = undone.pop(); if (last) setPins(last); }
+
+let dragged: TabDoc['pins'] | null = null;
+strip.onpick = s => { onPick(s); if (syncing() && player) wave.reveal(player.position()); };
+strip.snap = (t, reach) => nearest(onsets, t, reach) ?? t;
+strip.ondrag = (note, t, near) => { if (song?.tab) { dragged = placePin(song.tab.pins, note.s, t, near); rebuildMap(dragged); } };
+strip.ondrop = commit => { if (commit && dragged) setPins(dragged, true); else rebuildMap(); dragged = null; };
+strip.onrelease = (note, near) => { if (song?.tab) setPins(song.tab.pins.filter(p => Math.abs(p.s - note.s) > near), true); };
+
+/** Tapping along pins one bar after another, starting from the bar the tab thinks is playing. */
+let tapNext: number | null = null;
+function tapBar(): void {
+  const line = tab?.line;
+  if (!player || !song?.tab || !line) return;
+  const t = player.position(), here = map.toTab(t);
+  if (!player.playing) tapNext = null;
+  tapNext ??= song.tab.pins.length ? line.bars.reduce((best, b, i) => (Math.abs(b - here) < Math.abs(line.bars[best] - here) ? i : best), 0) : 0;
+  const bar = line.bars[tapNext];
+  if (bar === undefined) return;
+  setPins(addPin(song.tab.pins, { t, s: line.toLines(bar) }), true);
+  tapNext++;
+}
+const nudge = (dt: number) => setPins((song?.tab?.pins.length ? song.tab.pins : [{ t: 0, s: 0 }]).map(p => ({ ...p, t: p.t + dt })), true);
 
 // ---------- clockwork ----------
 setInterval(() => {
@@ -478,8 +541,10 @@ function frame(): void {
   if (player.duration !== wave.duration) { wave.setDuration(player.duration); rebuildMap(); }
   if (player.ad !== undefined) renderTransport();
   $('clock').textContent = formatTime(pos);
+  if (zoomToTab && wave.duration && $('strip').clientWidth) { zoomToTab = false; wave.zoomTo(strip.readableSpan(pos)); }
   wave.draw(pos, player.playing);
-  tab?.setPosition(map.toTab(pos), player.playing, map.slopeAt(pos) * player.speed);
+  strip.draw(pos);
+  tab?.setPosition(fromMusic(map.toTab(pos)), player.playing, map.slopeAt(pos) * player.speed);
 }
 requestAnimationFrame(frame);
 
@@ -578,18 +643,22 @@ click('sync', () => setSyncing(!syncing()));
 click('pin-start', () => onPick(0));
 click('nudge-back', () => nudge(-0.05));
 click('nudge-fwd', () => nudge(0.05));
-click('pins-clear', () => setPins([]));
+click('pins-clear', () => setPins([], true));
+click('undo', undoSync);
+click('tap', tapBar);
+click('original', () => showOriginal($('original').getAttribute('aria-pressed') !== 'true'));
 input('guide').onchange = () => { guide.enabled = input('guide').checked; guide.reset(); };
 input('guide-vol').value = String(guide.volume);
 input('guide-vol').oninput = () => { guide.volume = Number(input('guide-vol').value); };
 
 addEventListener('keydown', e => {
   const el = e.target as HTMLElement;
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && undone.length && !el.matches('textarea,input:not([type=range],[type=checkbox])') && !document.querySelector('dialog[open]')) { e.preventDefault(); undoSync(); return; }
   if (!player || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
   if (el.matches('textarea,select,input:not([type=range],[type=checkbox])')) return;
   const keys: Record<string, () => void> = {
     ' ': togglePlay, ArrowLeft: () => skip(e.shiftKey ? -1 : -5), ArrowRight: () => skip(e.shiftKey ? 1 : 5), Home: () => jump(0), Backspace: toLoop,
-    z: () => wave.zoom(0.5), Z: () => wave.zoom(2),
+    t: () => { if (syncing()) tapBar(); }, z: () => wave.zoom(0.5), Z: () => wave.zoom(2),
     '[': () => setEdge('a'), ']': () => setEdge('b'), '-': () => setSpeed(song!.speed - 5), '=': () => setSpeed(song!.speed + 5), '+': () => setSpeed(song!.speed + 5),
   };
   if (!keys[e.key] || (el.matches('[type=range]') && /^(Arrow|Home)/.test(e.key))) return;

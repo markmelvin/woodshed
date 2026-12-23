@@ -14,4 +14,6 @@ export const openSong = async page => {
   await page.waitForFunction(() => document.getElementById('play').textContent === 'Play');
 };
 export const slide = (page, id, v) => page.locator(id).evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, String(v));
-export const seekTo = async (page, t) => { const b = await page.locator('#wave').boundingBox(); await page.mouse.click(b.x + b.width * t / 30, b.y + 90); };
+export const seekTo = async (page, t) => { const b = await page.locator('#overview').boundingBox(); await page.mouse.click(b.x + b.width * t / 30, b.y + 15); };
+/** Two sections of one bar each. */
+export const TEXT = ['Riff', ...['e|--0--2--3--5--|', 'B|--------------|', 'G|--------------|', 'D|--------------|', 'A|--------------|', 'E|--------------|'], '', 'Verse', ...['G|--------------|', 'D|--------------|', 'A|--3--3--5--5--|', 'E|--------------|']].join('\n');

@@ -2,6 +2,7 @@
 export type TextBlock =
   | { kind: 'text'; lines: string[] }
   | { kind: 'system'; lines: string[]; index: number; /** first column of music */ start: number; /** column just past the music */ width: number;
+      /** `lines` without the words after them */ staff: string[];
       /** words written after the staff, such as "x2" */ tails: string[] };
 
 const LABEL = /^\s*(?:[A-Ga-g][#b♯♭]?\d?)?\s*[|:‖]?/;
@@ -38,6 +39,7 @@ export function parseTextTab(source: string): TextBlock[] {
         kind: 'system', lines: system, index: count++,
         start: Math.min(...system.map(l => LABEL.exec(l)![0].length)),
         width: Math.max(...split.map(s => s.staff.length)),
+        staff: split.map(s => s.staff),
         tails: split.map(s => s.tail).filter(Boolean),
       });
       i = end;

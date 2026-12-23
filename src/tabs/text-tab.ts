@@ -1,8 +1,9 @@
-import { changeRepeat, detectRepeats, detectReplays, MAX_TIMES, playSteps, type Repeat, type Replay, type Step } from './repeats';
+import { TabLine } from './line';
+import { changeRepeat, detectRepeats, detectReplays, MAX_TIMES, playSteps, titles, titleText, type Repeat, type Replay, type Step } from './repeats';
 import type { TabView } from './tabview';
-import { parseTextTab } from './textparse';
+import { parseTextTab, type TextBlock } from './textparse';
 
-/** Plain-text tab. One unit = one staff system as played, repeats included; the cursor sweeps each between sync points. */
+/** Plain-text tab. One unit = one staff system as played, repeats included; `line` says how long each part of it lasts. */
 export class TextTab implements TabView {
   onpick = (_s: number) => {};
   /** The user corrected a repeat or replay. */
@@ -10,6 +11,8 @@ export class TextTab implements TabView {
   readonly tracks = [];
   readonly shown = 0;
   readonly notes = [];
+  line!: TabLine;
+  private readonly blocks: TextBlock[];
   repeats: Repeat[];
   replays: Replay[];
   private steps: Step[] = [];
@@ -23,7 +26,7 @@ export class TextTab implements TabView {
   constructor(host: HTMLElement, private readonly scroller: HTMLElement, source: string, repeats?: Repeat[], replays?: Replay[]) {
     const root = document.createElement('div');
     root.className = 'text-tab';
-    const blocks = parseTextTab(source);
+    const blocks = this.blocks = parseTextTab(source);
     this.repeats = repeats ?? detectRepeats(blocks);
     this.replays = replays ?? detectReplays(blocks, this.repeats);
     blocks.forEach((block, at) => {
@@ -53,7 +56,7 @@ export class TextTab implements TabView {
   /** A repeated line is played several times; choose the pass nearest to where the tab is now. */
   private pick(system: number, frac: number): void {
     const passes = this.steps.flatMap((s, i) => (s.system === system ? [i + frac] : []));
-    this.onpick(passes.reduce((a, b) => Math.abs(b - this.position) < Math.abs(a - this.position) ? b : a));
+    this.onpick(this.line.snap(passes.reduce((a, b) => Math.abs(b - this.position) < Math.abs(a - this.position) ? b : a)));
   }
   /** Words between staves, with a control under each title that replays an earlier section. */
   private words(lines: string[], block: number): HTMLElement[] {
@@ -87,6 +90,10 @@ export class TextTab implements TabView {
   private arrange(): void {
     this.steps = playSteps(this.systems.length, this.repeats, this.replays);
     this.step = -1;
+    this.line = new TabLine(this.blocks, this.steps, titles(this.blocks), this.replays.map(r => {
+      const b = this.blocks[r.block];
+      return (b?.kind === 'text' && titleText(b.lines[r.line] ?? '')) || r.name;
+    }));
     this.systems.forEach((sys, i) => {
       sys.el.classList.toggle('repeated', this.repeats.some(r => i >= r.from && i <= r.to));
       const ending = this.repeats.filter(r => r.to === i);
@@ -119,7 +126,7 @@ export class TextTab implements TabView {
     return row;
   }
 
-  defaultSlope(duration: number): number { return this.steps.length / Math.max(1, duration); }
+  defaultSlope(duration: number): number { return this.line.total / Math.max(1, duration); }
   showTrack(): void {}
   setPosition(s: number): void {
     this.position = s;
@@ -147,5 +154,7 @@ export class TextTab implements TabView {
     const frac = Math.min(1, Math.max(0, s - step));
     sys.cursor.style.left = `${sys.start + frac * (sys.width - sys.start)}ch`;
   }
+  /** Scrolls to the line being played, after the text has been hidden. */
+  show(): void { this.scroller.scrollTop += this.systems[Math.max(0, this.current)].el.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top - 40; }
   destroy(): void {}
 }

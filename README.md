@@ -21,11 +21,15 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 
 Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back as a file or pasted text.
 
-To line a tab up, press **Sync to song**, pause on a note you recognise and click it in the tab. One point sets the start, two set the tempo, and more follow a band that drifts. In text tabs, repeats such as `x2`, `(2x)`, `play 3 times`, `[Verse] x2` and `|: :|` are found and played through, with the repeated lines marked in amber. A marker after a line repeats only that line, so if it was meant for the whole phrase, change *this line* to *these 2 lines* underneath it. Use *Repeat* under any line to add one that was missed. Repeats of part of a line are not supported.
+A **text tab** is unrolled into one straight line under the waveform, on the same time axis, so each note sits below the moment it sounds. Click a note to jump to it. To line it up, **drag a note until it sits under its sound**; it snaps to the nearest attack in the recording (hold Alt to place it freely, Escape to cancel). The first note you place positions the tab, the second sets its tempo, and more follow a band that drifts. Double-click a blue note to release it, and Ctrl Z undoes. *Sync to song* offers two other ways: go to where you hear a note and click that note, or press T on the first beat of each bar as the song plays, which also suits YouTube.
+
+Text tabs carry no real rhythm. Woodshed gives every bar the same length and goes by the spacing inside it; where there are no bar lines it goes by width.
+
+*Original text* shows the tab as it was written, including lyrics, and is where repeats are corrected. Repeats such as `x2`, `(2x)`, `play 3 times`, `[Verse] x2` and `|: :|` are found and played through, with the repeated lines marked in amber. A marker after a line repeats only that line, so if it was meant for the whole phrase, change *this line* to *these 2 lines* underneath it. Use *Repeat* under any line to add one that was missed. Repeats of part of a line are not supported.
 
 A title with no notes under it, such as a later `[Chorus]`, plays the earlier section of that name. `[Verse 2]` falls back to the last verse that has notes. Set it to *skip* if that is wrong.
 
-Text tabs carry no rhythm, so their cursor moves evenly between points; add a point per line for a close fit.
+**Guitar Pro and MusicXML** files are shown as a score below the controls. Press *Sync to song*, pause on a note you recognise and click it in the score.
 
 ## Keys
 
@@ -38,6 +42,8 @@ Text tabs carry no rhythm, so their cursor moves evenly between points; add a po
 | [ ] | Start / end the loop here |
 | Z / Shift Z | Zoom the waveform in / out |
 | − = | Slower / faster by 5% |
+| T | While syncing a text tab: this is the next bar |
+| Ctrl Z | Undo the last sync change |
 
 On the waveform: click to jump, drag to loop, drag a loop edge to adjust it, scroll to zoom. The strip below always shows the whole song: click it to jump, drag it to move the zoomed view. Bright is average loudness, dim is peaks. YouTube videos have no waveform, because a page cannot read their audio.
 

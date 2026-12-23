@@ -5,8 +5,16 @@ export interface Pin { t: number; s: number }
 
 /** Adds a pin, dropping any existing ones it contradicts (both axes must keep increasing). */
 export function addPin(pins: Pin[], pin: Pin): Pin[] {
-  const kept = pins.filter(p => (p.t < pin.t - 0.05 && p.s < pin.s) || (p.t > pin.t + 0.05 && p.s > pin.s));
+  const kept = pins.filter(p => (p.t < pin.t - 0.05 && p.s < pin.s - 1e-6) || (p.t > pin.t + 0.05 && p.s > pin.s + 1e-6));
   return [...kept, pin].sort((a, b) => a.t - b.t);
+}
+
+/** Moves the pin on the tab position `s` to `t`, or adds one. It cannot be dragged past its neighbours. @param near pins this close to `s` are the same note */
+export function placePin(pins: Pin[], s: number, t: number, near = 0): Pin[] {
+  const others = pins.filter(p => Math.abs(p.s - s) > near + 1e-9), GAP = 0.03;
+  const before = others.filter(p => p.s < s).at(-1), after = others.find(p => p.s > s);
+  const at = Math.max((before?.t ?? -Infinity) + GAP, Math.min((after?.t ?? Infinity) - GAP, t));
+  return [...others, { t: at, s }].sort((a, b) => a.s - b.s);
 }
 
 export class TimeMap {

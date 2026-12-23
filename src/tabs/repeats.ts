@@ -43,6 +43,17 @@ function heading(line: string): Heading | null {
   return { name: (exact?.[1] ?? (bracket ? plain : '')).replace(/pre-?\s?chorus/, 'prechorus'), level: (phrase ? 0 : 2) + (bracket ? 1 : 0) };
 }
 
+/** The section title written just above each system, and the wording of a title line without brackets or counts. */
+export const titleText = (line: string) => line.replace(COUNT, ' ').replace(/[[\]:]|\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+export function titles(blocks: TextBlock[]): Map<number, string> {
+  const found = new Map<number, string>();
+  blocks.forEach((b, i) => {
+    const after = blocks[i + 1], line = b.kind === 'text' && after?.kind === 'system' ? b.lines.findLast(isHeading) : undefined;
+    if (line !== undefined && after.kind === 'system') found.set(after.index, titleText(line));
+  });
+  return found;
+}
+
 export function detectRepeats(blocks: TextBlock[]): Repeat[] {
   const found: Repeat[] = [];
   const add = (from: number, to: number, times: number) => {

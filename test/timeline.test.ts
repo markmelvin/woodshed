@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPin, formatTime, TimeMap, trainerSpeed, upcoming, wrapLoop } from '../src/timeline';
+import { addPin, formatTime, placePin, TimeMap, trainerSpeed, upcoming, wrapLoop } from '../src/timeline';
 
 describe('TimeMap', () => {
   it('uses the default slope until two pins exist', () => {
@@ -44,4 +44,17 @@ it('trainer steps up and stops at the target', () => {
 it('formats times without rounding to 60 seconds', () => {
   expect(formatTime(59.97)).toBe('1:00.0');
   expect(formatTime(83.44)).toBe('1:23.4');
+});
+it('addPin keeps one pin per moment', () => expect(addPin([{ t: 0, s: 0.1 }], { t: 1.3, s: 0.1 + 1e-12 })).toEqual([{ t: 1.3, s: 0.1 + 1e-12 }]));
+describe('placePin', () => {
+  const pins = [{ t: 10, s: 1 }, { t: 20, s: 2 }, { t: 30, s: 3 }];
+  it('moves a pin, but not past its neighbours', () => {
+    expect(placePin(pins, 2, 22)).toEqual([pins[0], { t: 22, s: 2 }, pins[2]]);
+    expect(placePin(pins, 2, 99)[1].t).toBeCloseTo(29.97, 6);
+    expect(placePin(pins, 2, 0)[1].t).toBeCloseTo(10.03, 6);
+  });
+  it('adds one, taking over a pin that was meant for the same note', () => {
+    expect(placePin(pins, 1.5, 14).map(p => p.t)).toEqual([10, 14, 20, 30]);
+    expect(placePin(pins, 2.01, 21, 0.02)).toEqual([pins[0], { t: 21, s: 2.01 }, pins[2]]);
+  });
 });
