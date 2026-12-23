@@ -32,6 +32,10 @@ export class YTCore {
   onchange = () => {};
   onerror = (_message: string) => {};
   private anchor = { raw: 0, at: 0 };
+  /** Where the song should be. The player loses this if it has not started yet or an ad runs, so it is put back afterwards. */
+  private held = 0;
+  private restore = false;
+  private started = false;
   private pendingSeek: { t: number; until: number } | null = null;
 
   static async create(host: HTMLElement, videoId: string): Promise<YTCore> {
@@ -45,7 +49,7 @@ export class YTCore {
         playerVars: { playsinline: 1, rel: 0, origin: location.origin },
         events: {
           onReady: () => { core = new YTCore(api); resolve(core); },
-          onStateChange: () => core?.onchange(),
+          onStateChange: () => { core?.stateChanged(); core?.onchange(); },
           onPlaybackRateChange: () => { core?.reanchor(); core?.onchange(); },
           onError: (e: { data: number }) => {
             const message = ERRORS[e.data] ?? `YouTube could not play this video (error ${e.data}).`;
@@ -61,10 +65,28 @@ export class YTCore {
   get playing(): boolean { const s = this.api.getPlayerState(); return s === 1 || s === 3; }
   get rate(): number { return this.api.getPlaybackRate(); }
 
+  /** During an ad the player stays "unstarted" while its clock runs, and that clock is the ad's, not the song's. */
+  get ad(): boolean {
+    const ad = this.api.getPlayerState() === -1 && this.api.getCurrentTime() > 0.05;
+    if (ad) this.restore = true;
+    return ad;
+  }
+  private stateChanged(): void {
+    if (this.api.getPlayerState() !== 1) return;
+    this.started = true; // also covers a click on the video itself
+    if (!this.restore) return;
+    this.restore = false;
+    if (Math.abs(this.api.getCurrentTime() - this.held) > 1) this.seek(this.held);
+  }
+
   private reanchor(): void { this.anchor = { raw: this.api.getCurrentTime(), at: performance.now() }; }
 
   /** YouTube only refreshes its clock a few times a second, so interpolate in between. */
   position(): number {
+    if (this.ad || this.restore || !this.started) return this.held;
+    return this.held = this.contentPosition();
+  }
+  private contentPosition(): number {
     const now = performance.now(), raw = this.api.getCurrentTime();
     if (this.pendingSeek) {
       if (Math.abs(raw - this.pendingSeek.t) > 0.6 && now < this.pendingSeek.until) return this.pendingSeek.t;
@@ -78,6 +100,9 @@ export class YTCore {
   play(): void { this.api.playVideo(); }
   pause(): void { this.api.pauseVideo(); }
   seek(t: number): void {
+    this.held = t;
+    // Seeking a video that has never played would start it, so wait for Play.
+    if (!this.started) { this.restore = true; return; }
     this.pendingSeek = { t, until: performance.now() + 1500 };
     this.api.seekTo(t, true);
   }

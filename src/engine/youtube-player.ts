@@ -53,6 +53,7 @@ export class YouTubePlayer implements Player {
 
   get duration(): number { return this.core.duration; }
   get playing(): boolean { return this.core.playing; }
+  get ad(): boolean { return this.core.ad; }
   get speed(): number { return this.core.rate; }
   get retuning(): boolean { return !!this.live; }
   position(): number { return Math.max(0, this.core.position() - (this.live?.latency ?? 0) * this.speed); }

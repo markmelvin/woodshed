@@ -5,6 +5,8 @@ export interface Player {
   readonly duration: number;
   readonly playing: boolean;
   readonly speed: number;
+  /** An ad is playing instead of the song. */
+  readonly ad?: boolean;
   /** The position being heard right now. */
   position(): number;
   play(): void;

@@ -229,7 +229,10 @@ function showTitle(): void {
   input('tab-query').value = searchName(song.title);
   renderLinks();
 }
-function renderTransport(): void { $('play').textContent = player?.playing ? 'Pause' : 'Play'; }
+function renderTransport(): void {
+  const label = player?.ad ? 'Ad playing…' : player?.playing ? 'Pause' : 'Play';
+  if ($('play').textContent !== label) $('play').textContent = label;
+}
 function renderAll(): void {
   if (!song) return;
   if (player) renderTransport();
@@ -366,6 +369,7 @@ function frame(): void {
   if (!player) return;
   const pos = player.position();
   if (player.duration !== wave.duration) { wave.setDuration(player.duration); rebuildMap(); }
+  if (player.ad !== undefined) renderTransport();
   $('clock').textContent = formatTime(pos);
   wave.draw(pos, player.playing);
   tab?.setPosition(map.toTab(pos), player.playing, map.slopeAt(pos) * player.speed);
