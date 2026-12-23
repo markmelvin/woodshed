@@ -1,5 +1,6 @@
 import { FilePlayer } from './engine/file-player';
 import { audioContext, type Player } from './engine/player';
+import { canRecord, MAX_MINUTES, Recorder } from './engine/recorder';
 import { canRetune, YouTubePlayer } from './engine/youtube-player';
 import { parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
 import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
@@ -92,6 +93,16 @@ async function openFile(file: File): Promise<void> {
   const saved = await getSong(id).catch(() => undefined);
   if (!await openSong(saved ?? newSong({ id, title: file.name.replace(/\.[^.]+$/, ''), kind: 'file' }), file)) return;
   saveAudio(id, file).catch(() => notify('There is no room to keep this song in the browser. You can practise now, but will need to open the file again next time.'));
+}
+
+async function openRecording(audio: Blob): Promise<void> {
+  const id = `rec:${Date.now()}`;
+  const when = new Date().toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  if (!await openSong(newSong({ id, title: `Recording, ${when}`, kind: 'file' }), audio)) return;
+  // Name it now: the title is also what the tab search uses.
+  input('title').focus(); input('title').select();
+  try { await saveAudio(id, audio); }
+  catch { notify('There is no room to keep this recording in the browser. You can practise now, but it will be gone when you close the page.'); }
 }
 
 async function openYouTube(videoId: string, shared?: Shared): Promise<void> {
@@ -220,6 +231,49 @@ async function retuneStep(step: 'openWindow' | 'capture'): Promise<void> {
     if (step === 'openWindow') $('rt-open-state').textContent = '';
   }
 }
+
+// ---------- recording ----------
+let recorder: Recorder | null = null;
+let recTimer = 0;
+let lastHeard = 0;
+function recordView(live: boolean, error = ''): void {
+  $('rec-setup').hidden = live; $('rec-live').hidden = !live; $('rec-error').textContent = error;
+}
+async function startRecording(): Promise<void> {
+  const start = $<HTMLButtonElement>('rec-start');
+  start.disabled = true;
+  recordView(false);
+  try {
+    const rec = await Recorder.start();
+    if (!$<HTMLDialogElement>('record').open) { rec.cancel(); return; }
+    recorder = rec;
+    lastHeard = 0;
+    rec.onend = () => { void stopRecording(rec.seconds >= MAX_MINUTES * 60 ? `Recording stopped at the ${MAX_MINUTES} minute limit.` : ''); };
+    recordView(true);
+    recTimer = window.setInterval(() => {
+      const peak = rec.takePeak(), now = performance.now();
+      if (peak > 0.002) lastHeard = now;
+      $<HTMLMeterElement>('rec-level').value = Math.sqrt(peak);
+      $('rec-time').textContent = formatTime(rec.seconds);
+      $('rec-status').textContent = lastHeard && now - lastHeard < 3000 ? 'Recording. Press Stop when the song ends.' : lastHeard ? 'It has gone quiet. Finished?' : 'Listening. Start the song now.';
+    }, 100);
+  } catch (e) { recordView(false, (e as Error).message); }
+  finally { start.disabled = false; }
+}
+async function stopRecording(message = ''): Promise<void> {
+  const rec = recorder;
+  if (!rec) return;
+  recorder = null;
+  clearInterval(recTimer);
+  try {
+    const audio = await rec.finish();
+    recordView(false);
+    $<HTMLDialogElement>('record').close();
+    await openRecording(audio);
+    if (message) notify(message);
+  } catch (e) { recordView(false, (e as Error).message); }
+}
+function discardRecording(): void { clearInterval(recTimer); recorder?.cancel(); recorder = null; recordView(false); }
 
 // ---------- rendering ----------
 function showTitle(): void {
@@ -392,6 +446,19 @@ click('share', async () => {
   try { await navigator.clipboard.writeText(url); notify('Link copied. It opens this video with your speed and loop.'); }
   catch { prompt('Copy this link', url); }
 });
+click('rec-open', () => {
+  if (!canRecord()) { notify('This browser cannot record what is playing. Use Chrome or Edge on a computer.'); return; }
+  recordView(false);
+  $<HTMLDialogElement>('record').showModal();
+});
+click('rec-start', startRecording);
+click('rec-stop', () => stopRecording());
+click('rec-cancel', discardRecording);
+click('rec-close', () => $<HTMLDialogElement>('record').close());
+// Escape must not throw away a take.
+$('record').addEventListener('cancel', e => { if (recorder) e.preventDefault(); });
+$('record').addEventListener('close', discardRecording);
+addEventListener('beforeunload', e => { if (recorder) e.preventDefault(); });
 click('play', togglePlay);
 click('back', () => player && jump(player.position() - 5));
 click('fwd', () => player && jump(player.position() + 5));
@@ -473,7 +540,7 @@ addEventListener('drop', e => {
   e.preventDefault();
   dragDepth = 0; document.body.classList.remove('dragging');
   const file = e.dataTransfer?.files[0];
-  if (!file) return;
+  if (!file || document.querySelector('dialog[open]')) return;
   if (!/\.(gp\w?|gpx|xml|musicxml|mxl|txt|tab)$/i.test(file.name)) void openFile(file);
   else if (song) void openTabFile(file);
   else notify('Open the song first, then drop its tab.');

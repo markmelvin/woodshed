@@ -18,9 +18,9 @@ export async function serve() {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   return { url: `http://localhost:${server.address().port}/woodshed/`, close: () => server.close() };
 }
-export async function launch(args = []) {
+export async function launch(args = [], { headless = true, sound = false } = {}) {
   await mkdir(new URL('./out/', import.meta.url), { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', ignoreDefaultArgs: ['--mute-audio'], args: ['--disable-audio-output', '--autoplay-policy=no-user-gesture-required', ...args] });
+  const browser = await chromium.launch({ channel: 'chrome', headless, ignoreDefaultArgs: ['--mute-audio'], args: [...(sound ? [] : ['--disable-audio-output']), '--autoplay-policy=no-user-gesture-required', ...args] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   await context.addInitScript(() => {
     const connect = AudioNode.prototype.connect;

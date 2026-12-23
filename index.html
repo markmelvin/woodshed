@@ -22,7 +22,8 @@
   <p class="lede">Slow a song down without changing its pitch, retune it to match your guitar, loop the hard bars and follow the tab.</p>
   <div class="open">
     <label id="drop" class="drop"><input id="file" type="file" accept="audio/*,video/mp4,video/webm,.flac,.m4a,.opus"><strong>Open a song file</strong><span>or drop it here. It stays on this device.</span></label>
-    <form id="yt-form"><label for="yt-url"><strong>Practise from YouTube</strong></label><div class="row"><input id="yt-url" placeholder="Paste a video link" autocomplete="off"><button class="primary">Open</button></div></form>
+    <div class="card"><strong>Record what’s playing</strong><span>Spotify, a streaming site, anything you can hear on this computer.</span><button id="rec-open" class="primary">Record…</button></div>
+    <form id="yt-form" class="card"><label for="yt-url"><strong>Practise from YouTube</strong></label><div class="row"><input id="yt-url" placeholder="Paste a video link" autocomplete="off"><button class="primary">Open</button></div></form>
   </div>
   <section id="recent" hidden><h2>Your songs</h2><ul id="songs"></ul></section>
 </main>
@@ -90,6 +91,27 @@
     <div id="tab-scroll" hidden><div id="tab-host"></div></div>
   </section>
 </main>
+
+<dialog id="record">
+  <h2>Record what’s playing</h2>
+  <div id="rec-setup">
+    <p>Woodshed records your computer’s sound while the song plays, then opens it so you can slow it down, retune it and loop it.</p>
+    <ol>
+      <li>Press <b>Choose what to record</b>.</li>
+      <li>For Spotify or any other app, pick <b>Entire Screen</b>, click the picture of your screen, and switch on <b>Share with system audio</b>. For a site in another tab, pick <b>Chrome Tab</b> and that tab.</li>
+      <li>Play the song from the start. Silence before and after is trimmed.</li>
+    </ol>
+    <p class="hint">Your browser only shares sound together with a picture. The picture is thrown away, and the recording stays on this device. Mute notifications, as they are recorded too.</p>
+    <div class="row"><button id="rec-start" class="primary">Choose what to record</button><button id="rec-close">Close</button></div>
+  </div>
+  <div id="rec-live" hidden>
+    <p id="rec-status" role="status"></p>
+    <output id="rec-time">0:00.0</output>
+    <meter id="rec-level" min="0" max="1" aria-label="Recording level"></meter>
+    <div class="row"><button id="rec-stop" class="primary">Stop and practise</button><button id="rec-cancel">Discard</button></div>
+  </div>
+  <p class="error" id="rec-error"></p>
+</dialog>
 
 <dialog id="retune">
   <h2>Change the pitch of a YouTube video</h2>

@@ -18,12 +18,14 @@ header #title{flex:1;background:transparent;border-color:transparent;color:var(-
 header #title:hover{border-color:#5c6b63}header #share{background:transparent;border-color:#5c6b63}
 #notice{margin:0;padding:8px 16px;background:#fbe9c0;display:flex;justify-content:space-between;align-items:center}
 #notice button{background:none;border:0;font-size:20px}
-#library{max-width:860px;margin:0 auto;padding:48px 20px}
+#library{max-width:1000px;margin:0 auto;padding:48px 20px}
 h1{font-size:clamp(28px,5vw,44px);line-height:1.1;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
 .lede{font-size:18px;color:var(--muted);max-width:56ch;margin:0 0 32px}
 h2{font-size:18px;margin:0}h3{font-size:15px;margin:0 0 8px}
-.open{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.open form{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px;display:grid;gap:12px;align-content:center}
+.open{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card span{color:var(--muted)}.card>button{justify-self:start}
+#rec-time{display:block;font-size:40px;font-weight:600}#rec-level{width:100%;height:18px;margin:8px 0 16px}
+.open .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px;display:grid;gap:8px;align-content:center}
 .drop{display:flex;flex-direction:column;justify-content:center;gap:4px;border:2px dashed #93a399;border-radius:10px;padding:24px;cursor:pointer;position:relative}
 .drop.small{padding:12px 14px}.drop span{color:var(--muted)}.drop:hover,body.dragging .drop{border-color:var(--green);background:#e2ece5}
 .drop input{position:absolute;inset:0;opacity:0;cursor:pointer}.drop:focus-within{outline:3px solid #2f7fd1}
@@ -65,4 +67,5 @@ body.syncing #tab-scroll{border-color:var(--amber);box-shadow:0 0 0 2px var(--am
 dialog{border:0;border-radius:12px;padding:24px;max-width:520px;color:var(--ink)}dialog::backdrop{background:rgba(20,26,23,.6)}
 dialog li{margin:14px 0}.error{color:#a3261b;font-weight:600}.error:empty{display:none}
 @media(max-width:1000px){.deck{grid-template-columns:1fr 1fr}}
+@media(max-width:860px){.open{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.open,.deck,#tab-find{grid-template-columns:minmax(0,1fr)}#video{flex-basis:100%}#library{padding-top:28px}.vol{margin-left:0}}

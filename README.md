@@ -11,6 +11,8 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 
 **Files** (MP3, WAV, FLAC, M4A…) are decoded in the browser and kept there, along with their loops and tabs. Nothing is uploaded.
 
+**Anything playing on your computer**, such as Spotify: press *Record…*, choose *Entire screen* with *Share with system audio* on (or one browser tab), and play the song. When you stop, the recording opens like any other file. Sharing system audio works in Chrome and Edge on Windows; elsewhere it depends on the browser version, while recording a tab works in Chrome and Edge on any computer. Recording takes as long as the song does, and what you may record is up to the service's terms.
+
 **YouTube** videos play in YouTube's own player, which handles speed in 5% steps. YouTube cannot retune, so changing the pitch opens the video in a second window and asks you to share that tab's sound, which is then shifted live. This needs Chrome or Edge on a computer. Nothing is downloaded. *Copy link* shares the video with your speed, pitch and loop, but not your tab. Whoever opens it has to set the pitch again.
 
 ## Tabs
@@ -37,6 +39,7 @@ npm install
 npm run dev
 npm test                       # logic
 npm run build && npm run e2e   # drives Chrome and measures pitch, speed and sync from the audio output
+node e2e/system-audio.mjs       # records this PC's real sound output (Windows, plays a quiet tone)
 node e2e/youtube.mjs           # same, against real YouTube (not run in CI)
 ```
 
