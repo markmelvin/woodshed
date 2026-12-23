@@ -39,7 +39,8 @@ try {
   await slide('#volume', 0); await page.check('#guide'); await seekTo(5.9); await page.click('#play'); await wait(430);
   const g = await page.evaluate(() => window.__peak());
   await page.click('#play');
-  const near = [1, 2, 3].some(h => Math.abs(1200 * Math.log2(g.hz / (440 * h))) < 40);
+  // Each pluck starts from fresh noise, so which harmonic is loudest varies.
+  const harmonic = Math.round(g.hz / 440), near = harmonic >= 1 && harmonic <= 8 && Math.abs(1200 * Math.log2(g.hz / (440 * harmonic))) < 25;
   check('tab notes sound in time and in tune', near && g.db > -70, `${g.hz.toFixed(1)} Hz, ${g.db.toFixed(0)} dB`);
   await slide('#volume', 0.9); await wait(600);
 
