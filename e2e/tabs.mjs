@@ -55,6 +55,24 @@ try {
   check('clicking a text tab seeks', await seconds(page) < 15);
   await shot(page, 'text');
   check('search uses the cleaned title', (await page.inputValue('#tab-query')) === 'Test Song');
+  // Repeats: line 1 is marked x2, so the unrolled order is 1 1 2 over 30 s.
+  await page.click('#tab-remove');
+  await page.fill('#tab-text', TEXT.replace('B|--------------|', 'B|--------------| x2')); await page.click('#tab-paste');
+  const at = async t => { await seekTo(t); await wait(350); return [(await page.locator('.system.active').textContent()).includes('A|--3') ? 2 : 1, await page.locator('.pass').first().textContent()].join(' '); };
+  const passes = [await at(5), await at(15), await at(25)];
+  check('a line marked x2 is played twice', passes.join('|') === '1 now 1 of 2|1 now 2 of 2|2 ', passes.join('|'));
+  await seekTo(15); await wait(300); await page.locator('.system').first().click({ position: { x: 20, y: 20 } }); await wait(350);
+  const picked = await seconds(page); check('clicking a repeated line stays on the same pass', picked >= 10 && picked < 13, `${picked} s`);
+  await shot(page, 'repeats');
+  await page.click('#sync'); await seekTo(25); await wait(300); await page.locator('.system').nth(1).click({ position: { x: 20, y: 20 } });
+  const before = await at(26); await page.locator('.repeats select').nth(1).selectOption('4'); const later = await at(26);
+  check('changing a repeat keeps sync points on their notes', before.startsWith('2') && later.startsWith('2'), `${before}|${later}`);
+  await page.reload(); await page.click('#songs .name'); await page.waitForSelector('.system');
+  check('corrected repeats are saved', await page.locator('.repeats select').nth(1).inputValue() === '4');
+  await page.waitForSelector('#play:not(:disabled)'); await seekTo(20); await wait(300); await page.keyboard.press('Home'); await wait(300);
+  check('Home goes to the start', await seconds(page) === 0);
+  await seekTo(20); await wait(300); await page.click('#to-start'); await wait(300);
+  check('Start goes to the start', await seconds(page) === 0);
   await page.setViewportSize({ width: 390, height: 800 }); await wait(300);
   check('fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: 'e2e/out/phone.png', fullPage: true });

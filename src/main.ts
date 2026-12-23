@@ -4,10 +4,12 @@ import { canRecord, MAX_MINUTES, Recorder } from './engine/recorder';
 import { canRetune, YouTubePlayer } from './engine/youtube-player';
 import { parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
 import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
+import { movePins, playOrder } from './tabs/repeats';
 import { Guide } from './tabs/guide';
 import type { TabView } from './tabs/tabview';
 import { addPin, formatTime, TimeMap, trainerSpeed, type Loop } from './timeline';
-import { computePeaks, Waveform } from './waveform';
+import { computeWave } from './peaks';
+import { Waveform } from './waveform';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => $<HTMLInputElement>(id);
@@ -30,7 +32,7 @@ let jumpedAt = 0;
 /** Guards against a slow load finishing after the user has opened something else. */
 let session = 0;
 const guide = new Guide();
-const wave = new Waveform($<HTMLCanvasElement>('wave'));
+const wave = new Waveform($<HTMLCanvasElement>('wave'), $<HTMLCanvasElement>('overview'));
 
 // ---------- messages and saving ----------
 function notify(message: string): void { $('notice').hidden = !message; $('notice').querySelector('span')!.textContent = message; }
@@ -38,12 +40,13 @@ $('notice').querySelector('button')!.onclick = () => notify('');
 const fail = (e: unknown) => notify(e instanceof Error ? e.message : String(e));
 
 let saveTimer = 0;
-function save(): void { clearTimeout(saveTimer); saveTimer = window.setTimeout(flush, 400); }
+function save(): void { clearTimeout(saveTimer); saveTimer = window.setTimeout(flush, 150); }
 function flush(): void {
   clearTimeout(saveTimer);
   if (song) saveSong(song).catch(() => notify('This browser is not letting Woodshed save. Your settings will be lost when you close the page.'));
 }
 addEventListener('pagehide', flush);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 
 // ---------- library ----------
 async function showLibrary(): Promise<void> {
@@ -72,7 +75,7 @@ function closeSong(): void {
   $('tab-host').replaceChildren();
   player?.destroy(); player = null;
   song = null;
-  wave.peaks = null; wave.duration = 0; wave.loop = null; wave.pins = [];
+  wave.wave = null; wave.duration = 0; wave.loop = null; wave.pins = [];
   input('trainer').checked = false;
   setSyncing(false);
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -139,7 +142,7 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
       try { buffer = await audioContext().decodeAudioData(await audio.arrayBuffer()); }
       catch { throw new Error('This browser cannot decode that file. Try an MP3, WAV, FLAC or M4A.'); }
       if (mine !== session) return false;
-      wave.peaks = computePeaks(buffer);
+      wave.wave = computeWave(buffer);
       loaded = await FilePlayer.create(buffer);
     } else {
       const yt = await YouTubePlayer.create($('video'), next.videoId!);
@@ -193,7 +196,9 @@ function setLoop(loop: Loop | null): void {
 function jump(t: number): void {
   if (!player) return;
   jumpedAt = performance.now();
-  player.seek(clamp(t, 0, Math.max(0, player.duration - 0.05)));
+  const to = clamp(t, 0, Math.max(0, player.duration - 0.05));
+  player.seek(to);
+  wave.reveal(to);
   guide.reset();
 }
 function togglePlay(): void {
@@ -253,7 +258,8 @@ async function startRecording(): Promise<void> {
     recTimer = window.setInterval(() => {
       const peak = rec.takePeak(), now = performance.now();
       if (peak > 0.002) lastHeard = now;
-      $<HTMLMeterElement>('rec-level').value = Math.sqrt(peak);
+      const meter = $<HTMLMeterElement>('rec-level');
+      meter.value = Math.max(Math.sqrt(peak), meter.value * 0.8); // falls back gently, as sound arrives in bursts
       $('rec-time').textContent = formatTime(rec.seconds);
       $('rec-status').textContent = lastHeard && now - lastHeard < 3000 ? 'Recording. Press Stop when the song ends.' : lastHeard ? 'It has gone quiet. Finished?' : 'Listening. Start the song now.';
     }, 100);
@@ -302,6 +308,7 @@ function renderAll(): void {
   input('volume').value = String(song.volume);
   const loop = song.loop;
   $('loop-out').textContent = loop ? `${formatTime(loop.a)} – ${formatTime(loop.b)}` : 'Off';
+  $('to-loop').hidden = !loop;
   for (const id of ['loop-clear', 'loop-save', 'zoom-loop']) $<HTMLButtonElement>(id).disabled = !loop;
   wave.loop = loop;
   $('sections').replaceChildren(...song.sections.map((s, i) => {
@@ -347,7 +354,7 @@ async function openTab(doc: TabDoc | null): Promise<void> {
       // The score engine is large, so only load it when a score is opened.
       const view = doc.kind === 'score'
         ? new (await import('./tabs/score-tab')).ScoreTab($('tab-host'), $('tab-scroll'), doc.data as Uint8Array, doc.track)
-        : new (await import('./tabs/text-tab')).TextTab($('tab-host'), $('tab-scroll'), doc.data as string);
+        : await openTextTab(doc);
       if (mine !== session) { view.destroy(); return; }
       tab = view;
       view.onpick = onPick;
@@ -359,6 +366,27 @@ async function openTab(doc: TabDoc | null): Promise<void> {
     } catch (e) { $('tab-host').replaceChildren(); show(false); if (song && song.tab === doc) song.tab = null; throw e; }
   }
   rebuildMap(); renderPins();
+}
+async function openTextTab(doc: TabDoc): Promise<TabView> {
+  const { TextTab } = await import('./tabs/text-tab');
+  const view = new TextTab($('tab-host'), $('tab-scroll'), doc.data as string, doc.repeats);
+  if (!doc.repeats) {
+    // First opening, or saved before repeats were understood, when every line counted once.
+    doc.pins = movePins(doc.pins, playOrder(new Set(view.order).size, []), view.order);
+    doc.repeats = view.repeats;
+    save();
+  }
+  const describe = () => { $('tab-name').textContent = `${doc.name}${view.repeats.length ? ` · ${view.repeats.length} repeat${view.repeats.length === 1 ? '' : 's'}, marked in amber` : ''}`; };
+  let order = view.order;
+  view.onrepeats = repeats => {
+    doc.repeats = repeats;
+    const pins = movePins(doc.pins, order, view.order);
+    order = view.order;
+    describe();
+    setPins(pins);
+  };
+  describe();
+  return view;
 }
 async function useTab(kind: TabDoc['kind'], name: string, data: Uint8Array | string): Promise<void> {
   if (!song) return;
@@ -460,8 +488,14 @@ $('record').addEventListener('cancel', e => { if (recorder) e.preventDefault(); 
 $('record').addEventListener('close', discardRecording);
 addEventListener('beforeunload', e => { if (recorder) e.preventDefault(); });
 click('play', togglePlay);
-click('back', () => player && jump(player.position() - 5));
-click('fwd', () => player && jump(player.position() + 5));
+const skip = (seconds: number) => { if (player) jump(player.position() + seconds); };
+const toLoop = () => jump(song?.loop?.a ?? 0);
+click('to-start', () => jump(0));
+click('to-loop', toLoop);
+click('back', () => skip(-5));
+click('back1', () => skip(-1));
+click('fwd1', () => skip(1));
+click('fwd', () => skip(5));
 input('volume').oninput = () => { if (song) { song.volume = Number(input('volume').value); player?.setVolume(song.volume); save(); } };
 input('speed').oninput = () => setSpeed(Number(input('speed').value));
 $('speed-presets').append(...[50, 60, 75, 85, 100].map(p => button(`${p}%`, () => setSpeed(p))));
@@ -489,6 +523,12 @@ click('loop-save', () => {
   const name = prompt('Name this section', `Section ${song.sections.length + 1}`)?.trim();
   if (name) { song.sections.push({ name, ...song.loop }); changed(); }
 });
+click('zoom-in', () => wave.zoom(0.5));
+click('zoom-out', () => wave.zoom(2));
+wave.onzoom = () => {
+  $<HTMLButtonElement>('zoom-in').disabled = wave.atClosest;
+  $<HTMLButtonElement>('zoom-out').disabled = $<HTMLButtonElement>('zoom-all').disabled = !wave.zoomed;
+};
 click('zoom-loop', () => wave.fit(song?.loop ?? null));
 click('zoom-all', () => wave.fit(null));
 wave.onseek = jump;
@@ -522,10 +562,11 @@ addEventListener('keydown', e => {
   if (!player || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
   if (el.matches('textarea,select,input:not([type=range],[type=checkbox])')) return;
   const keys: Record<string, () => void> = {
-    ' ': togglePlay, ArrowLeft: () => jump(player!.position() - 5), ArrowRight: () => jump(player!.position() + 5),
+    ' ': togglePlay, ArrowLeft: () => skip(e.shiftKey ? -1 : -5), ArrowRight: () => skip(e.shiftKey ? 1 : 5), Home: () => jump(0), Backspace: toLoop,
+    z: () => wave.zoom(0.5), Z: () => wave.zoom(2),
     '[': () => setEdge('a'), ']': () => setEdge('b'), '-': () => setSpeed(song!.speed - 5), '=': () => setSpeed(song!.speed + 5), '+': () => setSpeed(song!.speed + 5),
   };
-  if (!keys[e.key] || (el.matches('[type=range]') && e.key.startsWith('Arrow'))) return;
+  if (!keys[e.key] || (el.matches('[type=range]') && /^(Arrow|Home)/.test(e.key))) return;
   e.preventDefault();
   keys[e.key]();
 });

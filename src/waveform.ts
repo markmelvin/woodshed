@@ -1,35 +1,30 @@
+import { waveBetween, type Wave } from './peaks';
 import { formatTime, type Loop } from './timeline';
 
-const PEAKS_PER_SECOND = 200;
+const RULER = 18;
+const PLAYED = { peak: '#4f9476', body: '#a5e3c6' }, AHEAD = { peak: '#56655d', body: '#9aaaa1' };
+const MIN_SECONDS = 1;
 
-export function computePeaks(buffer: AudioBuffer): Float32Array {
-  const step = buffer.sampleRate / PEAKS_PER_SECOND;
-  const peaks = new Float32Array(Math.ceil(buffer.length / step));
-  for (let c = 0; c < Math.min(2, buffer.numberOfChannels); c++) {
-    const data = buffer.getChannelData(c);
-    for (let i = 0; i < data.length; i++) {
-      const v = Math.abs(data[i]), p = (i / step) | 0;
-      if (v > peaks[p]) peaks[p] = v;
-    }
-  }
-  const max = peaks.reduce((m, v) => Math.max(m, v), 0.01);
-  return peaks.map(v => v / max);
-}
-
-/** Zoomable song timeline: click to seek, drag to loop, drag a loop edge to adjust it. */
+/** Zoomable song timeline with a whole-song overview. Click to seek, drag to loop, drag a loop edge to adjust it. */
 export class Waveform {
   onseek = (_t: number) => {};
   onloop = (_loop: Loop) => {};
+  onzoom = () => {};
   duration = 0;
-  peaks: Float32Array | null = null;
+  wave: Wave | null = null;
   loop: Loop | null = null;
   pins: number[] = [];
   private view = { a: 0, b: 0 };
   private drag: { x: number; t: number; edge: 'a' | 'b' | null; moved: boolean } | null = null;
-  private readonly g: CanvasRenderingContext2D;
+  private playhead = 0;
+  /** Looking elsewhere while the song plays should not be yanked straight back. */
+  private browsingUntil = 0;
+  private readonly main: Layer;
+  private readonly whole: Layer;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.g = canvas.getContext('2d')!;
+  constructor(private readonly canvas: HTMLCanvasElement, overview: HTMLCanvasElement) {
+    this.main = new Layer(canvas, RULER);
+    this.whole = new Layer(overview, 0);
     canvas.addEventListener('pointerdown', e => {
       if (!this.duration || e.button !== 0) return;
       canvas.setPointerCapture(e.pointerId);
@@ -43,7 +38,8 @@ export class Waveform {
     canvas.addEventListener('pointerup', e => {
       const d = this.drag;
       if (!d) return;
-      if (!d.moved) this.onseek(d.t);
+      // The first few pixels mean the very start, which is otherwise hard to hit.
+      if (!d.moved) this.onseek(this.x(d.t) - this.x(0) < 8 ? 0 : d.t);
       else { const l = this.dragged(e.offsetX); if (l.b - l.a >= 0.1) this.onloop(l); }
       this.drag = null;
     });
@@ -51,32 +47,57 @@ export class Waveform {
     canvas.addEventListener('wheel', e => {
       if (!this.duration) return;
       e.preventDefault();
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) this.pan(e.deltaX / canvas.clientWidth * (this.view.b - this.view.a));
-      else this.zoom(Math.exp(e.deltaY * 0.0015), this.time(e.offsetX));
+      this.browse();
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) this.pan(e.deltaX / canvas.clientWidth * this.span);
+      else this.zoom(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), this.time(e.offsetX)); // ctrl = trackpad pinch
     }, { passive: false });
+
+    let from: number | null = null, moved = false;
+    const at = (e: PointerEvent) => e.offsetX / overview.clientWidth * this.duration;
+    overview.addEventListener('pointerdown', e => { if (this.duration && e.button === 0) { overview.setPointerCapture(e.pointerId); from = e.offsetX; moved = false; } });
+    overview.addEventListener('pointermove', e => {
+      if (from === null) return;
+      if (Math.abs(e.offsetX - from) > 4) moved = true;
+      if (moved) { this.browse(); this.centre(at(e)); }
+    });
+    overview.addEventListener('pointerup', e => {
+      if (from !== null && !moved) { const t = e.offsetX < 8 ? 0 : at(e); this.centre(t); this.onseek(t); }
+      from = null;
+    });
+    overview.addEventListener('pointercancel', () => { from = null; });
   }
 
-  setDuration(d: number): void { if (Math.abs(d - this.duration) > 0.01) { this.duration = d; this.view = { a: 0, b: d }; } }
-  zoom(factor: number, around: number): void {
-    const len = Math.min(this.duration, Math.max(1, (this.view.b - this.view.a) * factor));
-    const frac = (around - this.view.a) / (this.view.b - this.view.a);
-    this.view = { a: around - frac * len, b: around + (1 - frac) * len };
+  private get span(): number { return this.view.b - this.view.a; }
+  get zoomed(): boolean { return this.span < this.duration - 0.01; }
+  get atClosest(): boolean { return this.span <= Math.min(MIN_SECONDS, this.duration) + 0.001; }
+  private browse(): void { this.browsingUntil = performance.now() + 4000; }
+
+  setDuration(d: number): void { if (Math.abs(d - this.duration) > 0.01) { this.duration = d; this.view = { a: 0, b: d }; this.onzoom(); } }
+  /** factor below 1 zooms in. Without `around`, keeps the playhead where it is, or the middle if it is out of view. */
+  zoom(factor: number, around = this.playhead >= this.view.a && this.playhead <= this.view.b ? this.playhead : (this.view.a + this.view.b) / 2): void {
+    if (!this.duration) return;
+    const len = Math.min(this.duration, Math.max(MIN_SECONDS, this.span * factor));
+    const a = around - (around - this.view.a) / this.span * len;
+    this.view = { a, b: a + len };
     this.pan(0);
+    this.onzoom();
   }
   fit(range: Loop | null): void {
-    const pad = range ? (range.b - range.a) * 0.15 : 0;
+    const pad = range ? Math.max((range.b - range.a) * 0.15, (MIN_SECONDS - range.b + range.a) / 2) : 0;
     this.view = range ? { a: range.a - pad, b: range.b + pad } : { a: 0, b: this.duration };
     this.pan(0);
+    this.onzoom();
   }
+  /** Brings a time into view after a jump. */
+  reveal(t: number): void { this.browsingUntil = 0; if (t < this.view.a || t > this.view.b) this.pan(t - this.span * 0.1 - this.view.a); }
+  private centre(t: number): void { this.pan(t - this.span / 2 - this.view.a); }
   private pan(dt: number): void {
-    const len = Math.min(this.duration, this.view.b - this.view.a);
+    const len = Math.min(this.duration, this.span);
     const a = Math.min(this.duration - len, Math.max(0, this.view.a + dt));
     this.view = { a, b: a + len };
   }
-  private time(x: number): number {
-    return Math.min(this.duration, Math.max(0, this.view.a + x / this.canvas.clientWidth * (this.view.b - this.view.a)));
-  }
-  private x(t: number): number { return (t - this.view.a) / (this.view.b - this.view.a) * this.canvas.clientWidth; }
+  private time(x: number): number { return Math.min(this.duration, Math.max(0, this.view.a + x / this.canvas.clientWidth * this.span)); }
+  private x(t: number): number { return (t - this.view.a) / this.span * this.canvas.clientWidth; }
   private edgeAt(x: number): 'a' | 'b' | null {
     if (!this.loop) return null;
     const da = Math.abs(x - this.x(this.loop.a)), db = Math.abs(x - this.x(this.loop.b));
@@ -91,38 +112,85 @@ export class Waveform {
   }
 
   draw(pos: number, playing: boolean): void {
-    const { canvas, g } = this, dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, w, h);
+    this.playhead = pos;
+    const { g, w, h } = this.main.begin();
+    const o = this.whole.begin();
     if (!this.duration || !w) return;
-    const len = this.view.b - this.view.a;
-    if (playing && !this.drag && len < this.duration - 0.01 && (pos > this.view.b - len * 0.05 || pos < this.view.a)) {
+    const len = this.span;
+    if (playing && !this.drag && this.zoomed && performance.now() > this.browsingUntil && (pos > this.view.b - len * 0.05 || pos < this.view.a)) {
       const inLoop = this.loop && this.loop.b - this.loop.a <= len && pos >= this.loop.a && pos <= this.loop.b;
       this.pan((inLoop ? this.loop!.a : pos) - len * 0.1 - this.view.a);
     }
-    const ruler = 18, mid = ruler + (h - ruler) / 2, amp = (h - ruler) / 2 - 3;
     if (this.loop) {
       g.fillStyle = 'rgba(224,165,38,.22)';
-      g.fillRect(this.x(this.loop.a), ruler, this.x(this.loop.b) - this.x(this.loop.a), h - ruler);
+      g.fillRect(this.x(this.loop.a), RULER, this.x(this.loop.b) - this.x(this.loop.a), h - RULER);
     }
-    for (let x = 0; x < w; x += 3) {
-      const t0 = this.view.a + x / w * len, t1 = this.view.a + (x + 3) / w * len;
-      let v = 0.06;
-      if (this.peaks) for (let i = Math.floor(t0 * PEAKS_PER_SECOND); i <= t1 * PEAKS_PER_SECOND; i++) v = Math.max(v, this.peaks[i] ?? 0);
-      g.fillStyle = t0 < pos ? '#7fc6a4' : '#5c6b63';
-      g.fillRect(x, mid - v * amp, 2, v * amp * 2);
-    }
-    const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find(s => s / len * w > 70) ?? 600;
+    this.main.paint(this.wave, this.view.a, this.view.b, this.x(pos));
+    const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find(s => s / len * w > 70) ?? 600;
     g.fillStyle = '#a9b5ae'; g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
-    for (let t = Math.ceil(this.view.a / step) * step; t < this.view.b; t += step) {
-      g.fillRect(this.x(t), ruler - 5, 1, 5);
+    for (let k = Math.ceil(this.view.a / step); k * step < this.view.b; k++) {
+      const t = k * step;
+      g.fillRect(this.x(t), RULER - 5, 1, 5);
       g.fillText(step < 1 ? formatTime(t) : formatTime(t).slice(0, -2), this.x(t) + 4, 8);
     }
     g.fillStyle = '#8fb8e8';
-    for (const p of this.pins) { const x = this.x(p); g.beginPath(); g.moveTo(x - 5, ruler); g.lineTo(x + 5, ruler); g.lineTo(x, ruler + 8); g.fill(); }
-    if (this.loop) { g.fillStyle = '#e0a526'; for (const t of [this.loop.a, this.loop.b]) g.fillRect(this.x(t) - 1.5, ruler, 3, h - ruler); }
+    for (const p of this.pins) { const x = this.x(p); g.beginPath(); g.moveTo(x - 5, RULER); g.lineTo(x + 5, RULER); g.lineTo(x, RULER + 8); g.fill(); }
+    if (this.loop) { g.fillStyle = '#e0a526'; for (const t of [this.loop.a, this.loop.b]) g.fillRect(this.x(t) - 1.5, RULER, 3, h - RULER); }
     g.fillStyle = '#fff';
-    g.fillRect(this.x(pos) - 1, ruler - 4, 2, h);
+    g.fillRect(this.x(pos) - 1, RULER - 4, 2, h);
+
+    const ox = (t: number) => t / this.duration * o.w;
+    if (this.loop) { o.g.fillStyle = 'rgba(224,165,38,.45)'; o.g.fillRect(ox(this.loop.a), 0, Math.max(2, ox(this.loop.b) - ox(this.loop.a)), o.h); }
+    this.whole.paint(this.wave, 0, this.duration, ox(pos));
+    if (this.zoomed) {
+      const a = ox(this.view.a), b = Math.max(a + 4, ox(this.view.b));
+      o.g.fillStyle = 'rgba(16,20,18,.6)';
+      o.g.fillRect(0, 0, a, o.h); o.g.fillRect(b, 0, o.w - b, o.h);
+      o.g.strokeStyle = '#fff'; o.g.lineWidth = 1.5;
+      o.g.strokeRect(a + 1, 1, b - a - 2, o.h - 2);
+    }
+    o.g.fillStyle = '#fff';
+    o.g.fillRect(ox(pos) - 1, 0, 2, o.h);
+  }
+}
+
+/** A canvas whose waveform is only redrawn when the view changes; in between, two finished pictures are blitted. */
+class Layer {
+  private readonly g: CanvasRenderingContext2D;
+  private readonly pictures = [PLAYED, AHEAD].map(colours => ({ colours, canvas: document.createElement('canvas') }));
+  private drawn: unknown[] = [];
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly top: number) { this.g = canvas.getContext('2d')!; }
+
+  begin(): { g: CanvasRenderingContext2D; w: number; h: number } {
+    const { canvas, g } = this, dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    return { g, w, h };
+  }
+  /** Draws a–b seconds across the canvas, in the played colours up to `split` (CSS pixels). */
+  paint(wave: Wave | null, a: number, b: number, split: number): void {
+    const { width: w, height: h } = this.canvas, key = [wave, a, b, w, h];
+    if (key.some((v, i) => v !== this.drawn[i])) { this.drawn = key; this.render(wave, a, b, w, h); }
+    const at = Math.round(Math.min(w, Math.max(0, split * w / (this.canvas.clientWidth || 1))));
+    this.g.save();
+    this.g.resetTransform();
+    if (at > 0) this.g.drawImage(this.pictures[0].canvas, 0, 0, at, h, 0, 0, at, h);
+    if (at < w) this.g.drawImage(this.pictures[1].canvas, at, 0, w - at, h, at, 0, w - at, h);
+    this.g.restore();
+  }
+  private render(wave: Wave | null, a: number, b: number, w: number, h: number): void {
+    const top = this.top * h / (this.canvas.clientHeight || 1), mid = top + (h - top) / 2, amp = (h - top) / 2 - 2;
+    const columns = wave && Array.from({ length: w }, (_, x) => waveBetween(wave, a + x / w * (b - a), a + (x + 1) / w * (b - a)));
+    for (const { canvas, colours } of this.pictures) {
+      canvas.width = w; canvas.height = h;
+      const g = canvas.getContext('2d')!;
+      g.fillStyle = colours.peak;
+      if (!columns) { g.fillRect(0, mid - 1, w, 2); continue; }
+      columns.forEach(([lo, hi], x) => g.fillRect(x, mid - hi * amp, 1, Math.max(1, (hi - lo) * amp)));
+      g.fillStyle = colours.body;
+      columns.forEach(([lo, hi, rms], x) => { const up = Math.min(rms, hi), down = Math.min(rms, -lo); g.fillRect(x, mid - up * amp, 1, (up + down) * amp); });
+    }
   }
 }

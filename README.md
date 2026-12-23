@@ -19,18 +19,23 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 
 Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back as a file or pasted text.
 
-To line a tab up, press **Sync to song**, pause on a note you recognise and click it in the tab. One point sets the start, two set the tempo, and more follow a band that drifts. Text tabs carry no rhythm, so their cursor moves evenly between points; add a point per line for a close fit.
+To line a tab up, press **Sync to song**, pause on a note you recognise and click it in the tab. One point sets the start, two set the tempo, and more follow a band that drifts. In text tabs, repeats such as `x2`, `(2x)`, `play 3 times`, `[Verse] x2` and `|: :|` are found and played through, with the repeated lines marked in amber. A marker after a line repeats only that line, so if it was meant for the whole phrase, change *this line* to *these 2 lines* underneath it. Use *Repeat* under any line to add one that was missed. Repeats of part of a line are not supported.
+
+Text tabs carry no rhythm, so their cursor moves evenly between points; add a point per line for a close fit.
 
 ## Keys
 
 | Key | Action |
 |---|---|
 | Space | Play / pause |
-| ← → | Back / forward 5 seconds |
+| Home | Start of the song |
+| Backspace | Start of the loop |
+| ← → | Back / forward 5 seconds (1 with Shift) |
 | [ ] | Start / end the loop here |
+| Z / Shift Z | Zoom the waveform in / out |
 | − = | Slower / faster by 5% |
 
-On the timeline: click to jump, drag to loop, drag a loop edge to adjust it, scroll to zoom.
+On the waveform: click to jump, drag to loop, drag a loop edge to adjust it, scroll to zoom. The strip below always shows the whole song: click it to jump, drag it to move the zoomed view. Bright is average loudness, dim is peaks. YouTube videos have no waveform, because a page cannot read their audio.
 
 ## Development
 

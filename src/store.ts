@@ -1,6 +1,7 @@
+import type { Repeat } from './tabs/repeats';
 import type { Loop, Pin, Trainer } from './timeline';
 
-export interface TabDoc { kind: 'score' | 'text'; name: string; data: Uint8Array | string; track: number; pins: Pin[] }
+export interface TabDoc { kind: 'score' | 'text'; name: string; data: Uint8Array | string; track: number; pins: Pin[]; /** Text tabs only; missing until first opened. */ repeats?: Repeat[] }
 export interface Section extends Loop { name: string }
 /** Everything remembered about a song. The audio itself lives in a separate store so settings save cheaply. */
 export interface Song {

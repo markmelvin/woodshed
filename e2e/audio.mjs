@@ -48,6 +48,17 @@ try {
   await page.click('#play'); await wait(400);
   check('pause goes silent', await page.evaluate(() => window.__peak().db) < -80);
   await page.click('#loop-clear');
+  // Zoom keeps the playhead still: at 15 s, two steps in show 11.25-18.75 s.
+  await seekTo(15); await wait(300);
+  await page.click('#zoom-in'); await page.click('#zoom-in');
+  await page.mouse.click(box.x + box.width * 0.9, box.y + 90); await wait(300);
+  const zoomed = await seconds(page); check('zooming in makes clicks finer', Math.abs(zoomed - 18) < 0.15, `${zoomed} s, expected 18.0`);
+  const strip = await page.locator('#overview').boundingBox();
+  await page.mouse.click(strip.x + strip.width * 5 / 30, strip.y + 15); await wait(300);
+  const jumped = await seconds(page); check('the overview strip jumps anywhere', Math.abs(jumped - 5) < 0.15, `${jumped} s`);
+  await page.mouse.click(box.x + box.width / 2, box.y + 90); await wait(300);
+  const recentred = await seconds(page); check('the zoomed view follows the jump', Math.abs(recentred - 5) < 0.15, `${recentred} s`);
+  await page.click('#zoom-all'); check('zoom out stops at the whole song', await page.locator('#zoom-out').isDisabled());
   await seekTo(20); await page.keyboard.press('Space'); await wait(500);
   const resumed = await seconds(page);
   check('play straight after a seek starts from the seek', resumed > 19.8 && resumed < 21, `${resumed} s`);
