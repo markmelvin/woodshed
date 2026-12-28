@@ -26,6 +26,11 @@ try {
   await page.keyboard.down('Alt'); await drag(8.75, 7, 0); await page.keyboard.up('Alt');
   await page.mouse.click(sx(9), row(0)); await wait(300);
   check('the second sets the tempo', await chips() === '0:05.0 0:07.0' && Math.abs(await seconds(page) - 9) < 0.06, `${await chips()}, ${await seconds(page)} s`);
+  await page.keyboard.down('Alt'); await drag(7, 8, 5); await page.keyboard.up('Alt'); const moved = await chips();
+  await page.mouse.click(sx(8), row(5)); await wait(300);
+  check('a sync line can be dragged where there is no note', moved === '0:05.0 0:08.0' && Math.abs(await seconds(page) - 8) < 0.06, `${moved}, ${await seconds(page)} s`);
+  await page.mouse.dblclick(sx(8), row(5)); await wait(200); check('double-clicking the line removes it', await chips() === '0:05.0', await chips());
+  await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await wait(200); check('and undo brings it back', await chips() === '0:05.0 0:07.0', await chips());
   await page.keyboard.press('Control+z'); await wait(200);
   check('undo takes back the last one', await chips() === '0:05.0', await chips());
   await page.click('#undo'); await wait(200); check('undo runs out', await chips() === '' && !await page.locator('#undo').isVisible());

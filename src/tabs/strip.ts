@@ -8,16 +8,21 @@ const colour = (p: Pin) => (p.auto === 'unsure' ? DOUBT : PIN);
 /** A place in the tab: a string, and a column of the line played at a step. */
 export interface Cursor { step: number; row: number; col: number }
 
+/** What can be dragged: a note, or a sync point's line (`pin`). */
+export interface Grip { at: number; s: number; pin?: boolean }
+
 /** The tab as one line under the waveform, on the same time axis. Click a note to use it, drag it to where it sounds. */
 export class TabStrip {
   onpick = (_s: number) => {};
+  /** A click on a sync point's line. */
+  ongrip = (_s: number) => {};
   /** Any press, before it is acted on. */
   ontouch = () => {};
   /** A note is being dragged to a time; `near` = how close a sync point must be to count as the same note. */
-  ondrag = (_note: LineNote, _t: number, _near: number) => {};
+  ondrag = (_note: Grip, _t: number, _near: number) => {};
   ondrop = (_commit: boolean) => {};
-  /** Double click on a note that holds a sync point. */
-  onrelease = (_note: LineNote, _near: number) => {};
+  /** Double click on a sync point, or on the note that holds it. */
+  onrelease = (_note: Grip, _near: number) => {};
   /** While editing, a click chooses a place in the tab instead. */
   editing = false;
   cursor: Cursor | null = null;
@@ -28,7 +33,7 @@ export class TabStrip {
   pins: Pin[] = [];
   private line: TabLine | null = null;
   private map: TimeMap | null = null;
-  private held: { note: LineNote; x: number; offset: number; moved: boolean } | null = null;
+  private held: { note: Grip; x: number; offset: number; moved: boolean } | null = null;
   private readonly g: CanvasRenderingContext2D;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly wave: Waveform) {
@@ -41,7 +46,7 @@ export class TabStrip {
         if (c) { e.stopImmediatePropagation(); this.onplace(c); }
         return;
       }
-      const note = e.button === 0 ? this.noteAt(e.offsetX, e.offsetY) : null;
+      const note = e.button === 0 ? this.gripAt(e.offsetX, e.offsetY) : null;
       if (!note) return;
       e.stopImmediatePropagation();
       canvas.setPointerCapture(e.pointerId);
@@ -51,7 +56,9 @@ export class TabStrip {
       const h = this.held;
       if (!h) {
         if (this.editing) { if (!e.buttons && this.cellAt(e.offsetX, e.offsetY)) { e.stopImmediatePropagation(); canvas.style.cursor = 'cell'; } return; }
-        if (!e.buttons && this.noteAt(e.offsetX, e.offsetY)) { e.stopImmediatePropagation(); canvas.style.cursor = 'grab'; }
+        const grip = e.buttons ? null : this.gripAt(e.offsetX, e.offsetY);
+        this.over = grip?.pin ? grip.s : null;
+        if (grip) { e.stopImmediatePropagation(); canvas.style.cursor = grip.pin ? 'ew-resize' : 'grab'; }
         return;
       }
       e.stopImmediatePropagation();
@@ -66,11 +73,12 @@ export class TabStrip {
       const h = this.held;
       if (!h) return;
       e.stopImmediatePropagation();
-      if (h.moved) this.end(true); else { this.held = null; this.onpick(h.note.s); }
+      if (h.moved) this.end(true); else { this.held = null; (h.note.pin ? this.ongrip : this.onpick)(h.note.s); }
     });
+    canvas.addEventListener('pointerleave', () => { this.over = null; });
     canvas.addEventListener('pointercancel', () => { if (this.held) this.end(false); });
     addEventListener('keydown', e => { if (e.key === 'Escape' && this.held?.moved) this.end(false); }, { signal: this.gone.signal });
-    canvas.addEventListener('dblclick', e => { if (this.editing) return; const n = this.noteAt(e.offsetX, e.offsetY); if (n && this.pinned(n)) this.onrelease(n, this.near(n)); });
+    canvas.addEventListener('dblclick', e => { if (this.editing) return; const n = this.gripAt(e.offsetX, e.offsetY); if (n && (n.pin || this.pinned(n))) this.onrelease(n, this.near(n)); });
     wave.listen(canvas);
   }
   private readonly gone = new AbortController();
@@ -89,8 +97,8 @@ export class TabStrip {
     const width = this.canvas.clientWidth, perNote = this.line.spacing() / this.map.slopeAt(at);
     return Math.min(16, Math.max(3, width / 20 * perNote));
   }
-  private near(n: LineNote): number { return this.line!.column(n.s) * 1.3; }
-  private pinned(n: LineNote): Pin | undefined { const near = this.near(n); return this.pins.find(p => Math.abs(p.s - n.s) <= near); }
+  private near(n: Grip): number { return n.pin ? 1e-6 : this.line!.column(n.s) * 1.3; }
+  private pinned(n: Grip): Pin | undefined { const near = this.near(n); return this.pins.find(p => Math.abs(p.s - n.s) <= near); }
   private x(n: { at: number }): number { return this.wave.x(this.map!.toAudio(n.at)); }
   private y(n: { row: number; rows: number }): number { return TOP + ROW * (n.row + 0.5 + (this.line!.rows - n.rows) / 2); }
   private readable(): boolean {
@@ -105,6 +113,15 @@ export class TabStrip {
       if (dx <= 11 && dy <= ROW / 2 + 1 && dx + dy / 4 < score) { best = n; score = dx + dy / 4; }
     }
     return best;
+  }
+  /** The sync point whose line is being pointed at. */
+  private over: number | null = null;
+  /** A note, or else the line of a sync point close by. Lines that crowd together when zoomed out are left alone, so that a loop can still be dragged there. */
+  private gripAt(x: number, y: number): Grip | null {
+    const note = this.noteAt(x, y);
+    if (note || !this.line || !this.map || !this.wave.duration) return note;
+    const lines = this.pins.map(p => { const at = this.line!.toBars(p.s); return { at, s: p.s, pin: true, x: this.x({ at }) }; }).filter(l => Math.abs(l.x - x) < 26).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x));
+    return lines[0] && Math.abs(lines[0].x - x) <= 6 && !(lines[1] && Math.abs(lines[1].x - lines[0].x) < 20) ? lines[0] : null;
   }
   /** The place to edit nearest to a point: in line with a note close by, or else any column. */
   private cellAt(x: number, y: number): Cursor | null {
@@ -182,7 +199,12 @@ export class TabStrip {
       const half = note ? g.measureText(note.text).width / 2 + 5 : 7;
       g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.roundRect(this.x({ at }) - half, y - 10.5, half * 2, 21, 4); g.stroke();
     }
-    for (const p of this.pins) { g.fillStyle = colour(p); g.fillRect(this.x({ at: line.toBars(p.s) }) - 0.5, 0, 1, h); }
+    for (const p of this.pins) {
+      const x = this.x({ at: line.toBars(p.s) }), thick = p.s === (this.held?.note.pin ? this.held.note.s : this.over) ? 3 : 1;
+      if (x < -5 || x > w + 5) continue;
+      g.fillStyle = colour(p); g.fillRect(x - thick / 2, 0, thick, h);
+      if (readable && !this.editing) { g.beginPath(); g.roundRect(x - 4, h - 9, 8, 9, 2); g.fill(); }
+    }
     if (wave.guide !== null) { g.fillStyle = '#fff'; g.fillRect(wave.x(wave.guide) - 0.5, 0, 1, h); }
     if (wave.loop) { g.fillStyle = '#e0a526'; for (const t of [wave.loop.a, wave.loop.b]) g.fillRect(wave.x(t) - 1.5, 0, 3, h); }
     g.fillStyle = '#fff'; g.fillRect(wave.x(pos) - 1, 0, 2, h);

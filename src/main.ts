@@ -485,6 +485,7 @@ function wire(p: Part): void {
   const st = p.strip;
   st.ontouch = () => { if (p !== active) void activate(p); };
   st.onpick = s => { onPick(s); if (syncing() && player) wave.reveal(player.position()); };
+  st.ongrip = s => jump(p.map.toAudio(p.view!.line!.toBars(s)));
   st.snap = (t, reach) => nearest(onsets, t, reach) ?? t;
   st.ondrag = (note, t, near) => { dragged = placePin(p.doc.pins, note.s, t, near); rebuildMap(dragged); };
   st.ondrop = commit => { if (commit && dragged) setPins(dragged, true); else rebuildMap(); dragged = null; };
@@ -686,7 +687,7 @@ async function autoAlign(): Promise<void> {
       for (const p of parts) if (p === active || linked(active!, p)) p.doc.shift = found.shift;
       setPins(pins);
       const unsure = pins.filter(p => p.auto === 'unsure').length, key = Math.abs(found.shift);
-      message = [`Lined up${together ? ` ${together + 1} parts` : ''} with ${pins.length} sync points.`, unsure ? `It was not sure about the ${unsure} orange ${unsure === 1 ? 'one' : 'ones'}.` : '', 'Drag any note to correct it.',
+      message = [`Lined up${together ? ` ${together + 1} parts` : ''} with ${pins.length} sync points.`, unsure ? `It was not sure about the ${unsure} orange ${unsure === 1 ? 'one' : 'ones'}.` : '', 'Drag any note, or a sync point’s own line, to correct it.',
         found.shift && s.semitones !== -found.shift ? `The recording is ${key} semitone${key === 1 ? '' : 's'} ${found.shift > 0 ? 'higher' : 'lower'} than the tab, so set Pitch to ${signed(-found.shift)} to play along.` : ''].filter(Boolean).join(' ');
     }
   } catch (e) { fail(e); }
@@ -862,7 +863,7 @@ function setEditing(on: boolean): void {
   renderCursor(); renderHint();
 }
 function renderHint(): void {
-  $('wave-hint').textContent = editing() ? 'Click a spot in the tab to edit it' : tab?.line ? 'Click to jump, drag to loop. Drag a tab note to where you hear it.' : 'Click to jump, drag to loop';
+  $('wave-hint').textContent = editing() ? 'Click a spot in the tab to edit it' : tab?.line ? 'Click to jump, drag to loop. Drag a tab note or sync line to where you hear it.' : 'Click to jump, drag to loop';
 }
 /** Shows a part again after its text changed. */
 function redraw(p: Part): void {

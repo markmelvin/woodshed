@@ -58,3 +58,7 @@ describe('placePin', () => {
     expect(placePin(pins, 2.01, 21, 0.02)).toEqual([pins[0], { t: 21, s: 2.01 }, pins[2]]);
   });
 });
+
+describe('a point placed by auto-align', () => {
+  it('counts as placed by hand once it is moved', () => expect(placePin([{ t: 1, s: 0, auto: 'sure' }, { t: 3, s: 1, auto: 'unsure' }], 1, 4, 1e-6)).toEqual([{ t: 1, s: 0, auto: 'sure' }, { t: 4, s: 1 }]));
+});
