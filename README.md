@@ -6,6 +6,8 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 - **Retune** it by up to 12 semitones either way, plus fine tuning in cents.
 - **Loop** a section, save it by name, and let the **speed trainer** raise the tempo every few passes.
 - **Follow a tab** (Guitar Pro, MusicXML or pasted text) synced to the recording at any speed, and optionally hear its notes.
+- **Auto-align** a tab with the recording, and **edit** text tabs where they are wrong.
+- **Share** a song with its synced tab as one file.
 
 ## Songs
 
@@ -27,7 +29,9 @@ A `.woodshed` file is a zip, with settings in `song.json`.
 
 ## Tabs
 
-Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back as a file or pasted text.
+Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back. For a text tab, press Ctrl A and Ctrl C on its page and then *Paste tab* (or Ctrl V) in Woodshed, which picks the tab out of the menus, adverts and comments around it. Tab files can be opened or dropped on the page.
+
+**Auto-align** listens to the recording and lines the tab up with it. It runs by itself when you bring in a text tab of four bars or more, and from the *Auto-align* button at any time. It copes with an intro, a drifting band, sections the tab leaves out, and a song played up to three semitones away from the tab, which it tells you about. Points it is unsure of are orange. Points you place by hand stay where they are, so when a stretch is wrong, drag one note into place and run it again. If it cannot hear the tab at all it changes nothing. It needs the recording itself, so it does not work with YouTube videos, and it has most trouble when the guitar is buried in the mix or the tab has extra bars.
 
 A **text tab** is unrolled into one straight line under the waveform, on the same time axis, so each note sits below the moment it sounds. Click a note to jump to it. To line it up, **drag a note until it sits under its sound**; it snaps to the nearest attack in the recording (hold Alt to place it freely, Escape to cancel). The first note you place positions the tab, the second sets its tempo, and more follow a band that drifts. Double-click a blue note to release it, and Ctrl Z undoes. *Sync to song* offers two other ways: go to where you hear a note and click that note, or press T on the first beat of each bar as the song plays, which also suits YouTube.
 
@@ -56,6 +60,10 @@ A title with no notes under it, such as a later `[Chorus]`, plays the earlier se
 | Ctrl Z | Undo the last change to the tab or its sync points |
 
 On the waveform: click to jump, drag to loop, drag a loop edge to adjust it, scroll to zoom. The strip below always shows the whole song: click it to jump, drag it to move the zoomed view. Bright is average loudness, dim is peaks. YouTube videos have no waveform, because a page cannot read their audio.
+
+## How auto-align works
+
+[align.ts](src/align.ts) measures how strongly each note starts in each 46 ms of the recording, then searches every start time and tempo for the steadiest path that hits most of the tab's notes, allowing jumps over music the tab leaves out. Bar lines are then moved by up to 90 ms onto the nearest attacks. It was tuned on 13 recordings from [GuitarSet](https://zenodo.org/records/3371780) (CC BY 4.0), with tabs typed from their annotations, and checked on 10 others. On those, 90–98% of notes landed within 120 ms of where they were played, including with added drums, a second guitar, tempo drift, and missing and wrong notes in the tab. Unrelated tabs were all turned down. Those are guitar recordings with a simple backing, not finished band mixes, so expect less there.
 
 ## Development
 

@@ -54,10 +54,11 @@ h2{font-size:18px;margin:0}h3{font-size:15px;margin:0 0 8px}
 .hint{margin:0;color:var(--muted);font-size:13px}
 .trainer{margin:0;line-height:2.5}.trainer input{width:4.2em;padding:2px 6px!important;min-height:30px!important}
 .chip{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--card)}
-.chip button{border:0;border-radius:0}.chip button+button{border-left:1px solid var(--line);color:var(--muted)}
+.chip.unsure{border-color:#d2673a;background:#fbe3d8}.chip button{background:none;border:0;border-radius:0}.chip button+button{border-left:1px solid var(--line);color:var(--muted)}
 #tab-panel{padding:14px 16px 24px}
 .tab-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
-#tab-name{color:var(--muted);flex:1;overflow-wrap:anywhere}#guide-wrap{display:flex;gap:6px;align-items:center}#guide-vol{width:80px}
+#tab-name{color:var(--muted);flex:1 1 160px;overflow-wrap:anywhere}#guide-wrap{display:flex;gap:6px;align-items:center}#guide-vol{width:80px}
+#align-out{margin:0 0 10px;color:var(--muted)}#align-out:empty{display:none}
 #sync-panel,#edit-panel{background:#fbe9c0;border-radius:8px;padding:10px 14px;margin-bottom:10px}#sync-panel p,#edit-panel p{margin:0 0 8px;max-width:80ch}
 #edit-panel>.row{gap:8px 18px}.group{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}#edit-fret{width:3.4em;text-align:center}#marks button{min-width:36px;font-weight:600}#edit-once-wrap{display:block;margin-top:10px}
 #pins:not(:empty){margin-top:8px}

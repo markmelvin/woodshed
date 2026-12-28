@@ -85,6 +85,16 @@ try {
   check('its label jumps there', Math.abs(await seconds(page) - 20) < 0.2, `${await seconds(page)} s`);
   await page.locator('.replay select').selectOption('0'); const skipped = await replay(20);
   check('it can be skipped', skipped === 'chorus 0' && !(await page.textContent('#tab-name')).includes('replayed'), skipped);
+  // A whole copied page. The clipboard is stood in for, so that running this never touches the real one.
+  const whole = `Menu\nSign up\n[Intro]\n${TEXT}\n\n12 comments\n${TEXT}`;
+  await page.click('#tab-remove'); await page.evaluate(t => { navigator.clipboard.readText = async () => t; }, whole);
+  await page.click('#tab-paste'); await page.waitForSelector('#original:visible');
+  check('one button takes the tab from a copied page', await page.locator('.system').count() === 2 && !(await page.textContent('#tab-host')).match(/Menu|comments/));
+  await page.click('#tab-remove'); await page.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, whole);
+  await page.waitForSelector('#original:visible'); check('Ctrl V does the same', await page.locator('.system').count() === 2);
+  await page.click('#tab-remove'); await page.evaluate(() => { navigator.clipboard.readText = async () => 'no tab here'; }); await page.click('#tab-paste'); await wait(150);
+  check('it says when there is no tab', (await page.textContent('#notice')).includes('no text tab')); await shot(page, 'find');
+  await page.fill('#tab-text', TEXT); await paste();
   await page.setViewportSize({ width: 390, height: 800 }); await wait(300);
   check('fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: 'e2e/out/phone.png', fullPage: true });

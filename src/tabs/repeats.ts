@@ -22,7 +22,7 @@ export function repeatCount(text: string): number {
 /** Nothing on the line but the marker, so it belongs to the music next to it rather than to a heading. */
 const markerOnly = (line: string) =>
   repeatCount(line) > 0 && !/[a-z]/i.test(line.replace(/\b(x\s?\d+|\d+\s?x|repeat(ed)?|play(ed)?|times|twice|two|three|four|five|six|eight|this|that|the|line|riff|part|phrase|all|above)\b/gi, ''));
-const isHeading = (line: string) => heading(line) !== null;
+export const isHeading = (line: string) => heading(line) !== null;
 
 const PARTS = 'pre-?\\s?chorus|chorus|verse|intro|bridge|solo|outro|interlude|breakdown|break|hook|refrain|ending|coda';
 const PHRASES = 'riff|main|part|section|fill';

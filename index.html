@@ -79,11 +79,13 @@
       <select id="track" aria-label="Instrument" hidden></select>
       <button id="undo" title="Undo the last change to the tab or its sync points (Ctrl Z)" hidden>Undo</button>
       <button id="original" aria-pressed="false" hidden>Show as text</button>
+      <button id="align" title="Listen to the recording and line the tab up with it. Sync points you placed yourself stay put." hidden>Auto-align</button>
       <button id="edit" aria-pressed="false" hidden>Edit tab</button>
       <button id="sync" aria-pressed="false" hidden>Sync to song</button>
       <label id="guide-wrap" hidden><input id="guide" type="checkbox"> Play tab notes <input id="guide-vol" type="range" min="0" max="1" step="0.01" aria-label="Tab notes volume"></label>
       <button id="tab-remove" hidden>Remove tab</button>
     </div>
+    <p id="align-out" role="status"></p>
     <div id="sync-panel" hidden>
       <p id="sync-how"></p>
       <div class="row"><button id="tap" title="T" hidden>Tap each bar</button><button id="pin-start">Tab starts here</button><button id="nudge-back">Tab 50 ms earlier</button><button id="nudge-fwd">Tab 50 ms later</button><button id="pins-clear">Clear sync points</button></div>
@@ -107,9 +109,10 @@
       </div>
       <div>
         <h3>2. Bring it in</h3>
+        <button id="tab-paste" class="primary">Paste tab</button>
+        <p class="hint">On the tab’s page, press Ctrl A then Ctrl C to copy everything, then press this. Woodshed picks out the tab and leaves the rest.</p>
         <label class="drop small"><input id="tab-file" type="file" accept=".gp,.gpx,.gp3,.gp4,.gp5,.xml,.musicxml,.mxl,.txt,.tab"><strong>Open a tab file</strong><span>Guitar Pro, MusicXML or text. Dropping it on the page works too.</span></label>
-        <textarea id="tab-text" rows="5" placeholder="…or paste a text tab here&#10;e|-----0-2-|&#10;B|---3-----|" spellcheck="false"></textarea>
-        <button id="tab-paste">Use pasted tab</button>
+        <textarea id="tab-text" rows="5" placeholder="…or type or paste a text tab here&#10;e|-----0-2-|&#10;B|---3-----|" spellcheck="false"></textarea>
       </div>
     </div>
     <div id="tab-scroll" hidden><div id="tab-host"></div></div>

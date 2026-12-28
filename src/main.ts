@@ -1,3 +1,4 @@
+import { openStrings, type AlignInput, type Alignment } from './align';
 import { EXTENSION, pack, retime, unpack } from './bundle';
 import { FilePlayer } from './engine/file-player';
 import { audioContext, type Player } from './engine/player';
@@ -6,6 +7,7 @@ import { canRetune, YouTubePlayer } from './engine/youtube-player';
 import { parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
 import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
 import { addBar, copyBar, deleteBar, isolate, moveNote, pasteBar, removeNote, setFret, shiftPins, systems, toggleMark, type Cell, type Edited, type TabText } from './tabs/edit';
+import { extractTab } from './tabs/extract';
 import { movePins, playOrder } from './tabs/repeats';
 import { fingerprint, matchRecordings } from './match';
 import { Guide } from './tabs/guide';
@@ -444,7 +446,8 @@ async function openTab(doc: TabDoc | null): Promise<void> {
     $('tab-name').textContent = on ? doc!.name : '';
   };
   show(!!doc);
-  $('track').hidden = $('guide-wrap').hidden = $('original').hidden = $('undo').hidden = $('tap').hidden = $('edit').hidden = true;
+  $('align-out').textContent = '';
+  $('track').hidden = $('align').hidden = $('guide-wrap').hidden = $('original').hidden = $('undo').hidden = $('tap').hidden = $('edit').hidden = true;
   setSyncing(false); setEditing(false);
   if (doc) {
     try {
@@ -461,6 +464,7 @@ async function openTab(doc: TabDoc | null): Promise<void> {
       select.hidden = view.tracks.length < 2;
       $('guide-wrap').hidden = doc.kind !== 'score';
       $('original').hidden = $('tap').hidden = $('edit').hidden = !view.line;
+      $('align').hidden = !songAudio;
       $('tab-scroll').hidden = !!view.line;
       if (view.line) { strip.show(view.line); zoomToTab = true; }
     } catch (e) { $('tab-host').replaceChildren(); show(false); if (song && song.tab === doc) song.tab = null; throw e; }
@@ -469,7 +473,7 @@ async function openTab(doc: TabDoc | null): Promise<void> {
   $('sync-how').textContent = tab?.line
     ? 'Drag any note until it sits under its sound. The first one places the tab, the second sets its tempo, and more follow a band that drifts. Or go to where you hear a note, then click that note. Or press T on the first beat of each bar while the song plays.'
     : 'Play the song. When you hear a note you can spot in the tab, pause there and click that note. Do it once near the start and once near the end; add more wherever the band drifts.';
-  if (doc && tab?.line) doc.pins = doc.pins.map(p => ({ t: p.t, s: settle(p.s) }));
+  if (doc && tab?.line) doc.pins = doc.pins.map(p => ({ ...p, s: settle(p.s) }));
   rebuildMap(); renderPins();
 }
 function showOriginal(on: boolean): void {
@@ -517,7 +521,60 @@ async function useTab(kind: TabDoc['kind'], name: string, data: Uint8Array | str
   if (!song) return;
   const doc: TabDoc = { kind, name, data, track: -1, pins: [] };
   song.tab = doc;
-  try { await openTab(doc); save(); } catch (e) { fail(e); }
+  try { await openTab(doc); save(); } catch (e) { fail(e); return; }
+  // Two or three bars would fit almost anywhere, so leave those for the button.
+  if (kind === 'text' && songAudio && player && tab?.line && tab.line.bars.length >= 4 && tab.line.notes.length >= 12) void autoAlign();
+}
+
+// ---------- auto-align ----------
+/** The tab's notes and bars, in the units time runs evenly in. */
+function alignInput(): AlignInput | null {
+  if (!tab) return null;
+  const line = tab.line, hand = (song?.tab?.pins ?? []).filter(p => !p.auto);
+  if (line) {
+    const open = openStrings(line.names), extra = line.rows;
+    const notes = line.notes.flatMap(n => { const fret = digits(n.text); return /^\d+$/.test(fret) ? [{ at: n.at, key: (n.rows === extra ? open : openStrings(line.names.slice(0, n.rows)))[n.row] + Number(fret) }] : []; });
+    return { notes, bars: line.bars, total: line.total, fixed: hand.map(p => ({ t: p.t, at: toMusic(p.s) })) };
+  }
+  // A score knows its own rhythm, so take it two seconds at a time.
+  const end = tab.notes.reduce((n, x) => Math.max(n, x.s + x.len), 0) / SCORE_UNIT;
+  return { notes: tab.notes.map(n => ({ at: n.s / SCORE_UNIT, key: n.key })), bars: Array.from({ length: Math.ceil(end) }, (_, i) => i), total: Math.max(1, end), fixed: hand.map(p => ({ t: p.t, at: p.s / SCORE_UNIT })) };
+}
+const SCORE_UNIT = 2;
+async function autoAlign(): Promise<void> {
+  const s = song, doc = song?.tab, audio = songAudio, input = alignInput();
+  if (!s || !doc || !audio || !input) return;
+  const go = $<HTMLButtonElement>('align'), out = $('align-out'), view = tab;
+  go.disabled = true;
+  out.textContent = 'Listening for the tab’s notes…';
+  let message = '';
+  try {
+    const found = await inWorker(await decode(audio), input);
+    // The tab may have been changed or put away in the meantime.
+    if (song !== s || s.tab !== doc || tab !== view) return;
+    if (!found || (!found.found && !input.fixed.length)) message = 'Could not hear this tab in the recording, so nothing was moved. Drag its notes into place instead.';
+    else {
+      const unit = doc.kind === 'text' ? 1 : SCORE_UNIT;
+      let pins: TabDoc['pins'] = found.pins.map(p => ({ t: p.t, s: fromMusic(p.at * unit), auto: p.sure ? 'sure' : 'unsure' }));
+      for (const p of doc.pins.filter(p => !p.auto)) pins = addPin(pins, p);
+      setPins(pins, true);
+      const unsure = pins.filter(p => p.auto === 'unsure').length, key = Math.abs(found.shift);
+      message = [`Lined up with ${pins.length} sync points.`, unsure ? `It was not sure about the ${unsure} orange ${unsure === 1 ? 'one' : 'ones'}.` : '', 'Drag any note to correct it.',
+        found.shift && s.semitones !== -found.shift ? `The recording is ${key} semitone${key === 1 ? '' : 's'} ${found.shift > 0 ? 'higher' : 'lower'} than the tab, so set Pitch to ${signed(-found.shift)} to play along.` : ''].filter(Boolean).join(' ');
+    }
+  } catch (e) { fail(e); }
+  finally { go.disabled = false; if (song === s && tab === view) out.textContent = message; }
+}
+function inWorker(buffer: AudioBuffer, input: AlignInput): Promise<Alignment | null> {
+  // Half the sample rate still holds every note a guitar plays.
+  const step = Math.max(1, Math.round(buffer.sampleRate / 22050)), mono = new Float32Array(Math.floor(buffer.length / step)), channels = Math.min(2, buffer.numberOfChannels);
+  for (let c = 0; c < channels; c++) { const d = buffer.getChannelData(c); for (let i = 0; i < mono.length; i++) for (let k = 0; k < step; k++) mono[i] += d[i * step + k] / step / channels; }
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./align-worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = e => { resolve(e.data as Alignment | null); worker.terminate(); };
+    worker.onerror = () => { reject(new Error('Auto-align did not work on this song.')); worker.terminate(); };
+    worker.postMessage({ mono, rate: buffer.sampleRate / step, input }, [mono.buffer]);
+  });
 }
 async function openTabFile(file: File): Promise<void> {
   if (/\.(txt|tab)$/i.test(file.name)) await useTab('text', file.name, await file.text());
@@ -529,7 +586,7 @@ function rebuildMap(pins?: TabDoc['pins']): void {
   for (const p of all) { const s = toMusic(p.s); if (!timed.length || s > timed.at(-1)!.s + 1e-6) timed.push({ t: p.t, s }); }
   map = new TimeMap(timed, tab?.defaultSlope(player?.duration ?? 0) ?? 1);
   wave.pins = all.map(p => p.t);
-  strip.setMap(map, all.map(p => p.s));
+  strip.setMap(map, all);
 }
 /** Sync points are saved in the tab's units; time runs evenly in musical ones (bars, for a text tab). */
 const toMusic = (s: number) => tab?.line?.toBars(s) ?? s;
@@ -551,10 +608,10 @@ function renderPins(): void {
   $('undo').hidden = !undone.length;
   $('pins').replaceChildren(...pins.map(p => {
     const chip = document.createElement('span');
-    chip.className = 'chip';
+    chip.className = p.auto === 'unsure' ? 'chip unsure' : 'chip';
     const x = button('×', () => setPins(pins.filter(q => q !== p), true));
     x.setAttribute('aria-label', `Delete sync point at ${formatTime(p.t)}`);
-    chip.append(button(formatTime(p.t), () => jump(p.t), 'Jump to this sync point'), x);
+    chip.append(button(formatTime(p.t), () => jump(p.t), p.auto === 'unsure' ? 'Auto-align was not sure about this one' : 'Jump to this sync point'), x);
     return chip;
   }));
 }
@@ -832,7 +889,26 @@ click('rt-open', () => retuneStep('openWindow'));
 click('rt-share', () => retuneStep('capture'));
 input('tab-query').oninput = renderLinks;
 $('tab-inst').onchange = renderLinks;
-click('tab-paste', () => { const text = $<HTMLTextAreaElement>('tab-text').value; if (text.trim()) void useTab('text', 'Pasted tab', text); });
+function usePasted(text: string): void {
+  const found = extractTab(text);
+  if (found) { notify(''); $<HTMLTextAreaElement>('tab-text').value = ''; void useTab('text', 'Pasted tab', found); }
+  else notify('There is no text tab in what you copied. Look for lines like e|--0--2--3--|, then select the whole page (Ctrl A) and copy it (Ctrl C).');
+}
+click('tab-paste', async () => {
+  const typed = $<HTMLTextAreaElement>('tab-text').value;
+  if (typed.trim()) { usePasted(typed); return; }
+  let text: string;
+  try { text = await navigator.clipboard.readText(); }
+  catch { $('tab-text').focus(); notify('This browser did not let Woodshed read what you copied. Press Ctrl V instead.'); return; }
+  usePasted(text);
+});
+// Ctrl V works anywhere while a tab is wanted.
+addEventListener('paste', e => {
+  const text = e.clipboardData?.getData('text/plain') ?? '', el = e.target as HTMLElement;
+  if (!song || $('tab-find').hidden || document.querySelector('dialog[open]') || (el.matches('input,textarea') && !extractTab(text))) return;
+  e.preventDefault();
+  usePasted(text);
+});
 click('tab-remove', async () => { if (song?.tab && confirm('Remove this tab and its sync points?')) { song.tab = null; await openTab(null); save(); } });
 $('track').onchange = () => { if (tab && song?.tab) { song.tab.track = Number($<HTMLSelectElement>('track').value); tab.showTrack(song.tab.track); guide.reset(); save(); } };
 click('sync', () => setSyncing(!syncing()));
@@ -841,6 +917,7 @@ click('nudge-back', () => nudge(-0.05));
 click('nudge-fwd', () => nudge(0.05));
 click('pins-clear', () => setPins([], true));
 click('undo', undoTab);
+click('align', autoAlign);
 click('edit', () => setEditing(!editing()));
 strip.onplace = c => { (document.activeElement as HTMLElement | null)?.blur(); strip.cursor = c; typed.digit = ''; renderCursor(); };
 input('edit-fret').onchange = () => { const v = input('edit-fret').value.trim().toLowerCase(); if (/^([0-2]?\d|3[0-6]|x)$/.test(v)) edit((t, cell) => setFret(t, cell, v === 'x' ? v : String(Number(v)))); else if (!v) edit(removeNote); renderCursor(); };

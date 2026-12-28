@@ -1,8 +1,9 @@
-import type { TimeMap } from '../timeline';
+import type { Pin, TimeMap } from '../timeline';
 import type { Waveform } from '../waveform';
 import type { LineNote, TabLine } from './line';
 
-const TOP = 20, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8';
+const TOP = 20, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8', DOUBT = '#f0936b';
+const colour = (p: Pin) => (p.auto === 'unsure' ? DOUBT : PIN);
 
 /** A place in the tab: a string, and a column of the line played at a step. */
 export interface Cursor { step: number; row: number; col: number }
@@ -22,7 +23,7 @@ export class TabStrip {
   /** Moves a dragged time onto a sound. */
   snap = (t: number, _reach: number) => t;
   /** Sync points, in the tab's own units. */
-  pins: number[] = [];
+  pins: Pin[] = [];
   private line: TabLine | null = null;
   private map: TimeMap | null = null;
   private held: { note: LineNote; x: number; offset: number; moved: boolean } | null = null;
@@ -76,7 +77,7 @@ export class TabStrip {
     this.canvas.hidden = !line;
     if (line) this.canvas.style.height = `${TOP + line.rows * ROW + BOTTOM}px`;
   }
-  setMap(map: TimeMap, pins: number[]): void { this.map = map; this.pins = pins; }
+  setMap(map: TimeMap, pins: Pin[]): void { this.map = map; this.pins = pins; }
   /** Seconds that fit on screen with the numbers comfortably apart. */
   readableSpan(at: number): number {
     if (!this.line || !this.map) return 10;
@@ -84,7 +85,7 @@ export class TabStrip {
     return Math.min(16, Math.max(3, width / 20 * perNote));
   }
   private near(n: LineNote): number { return this.line!.column(n.s) * 1.3; }
-  private pinned(n: LineNote): boolean { const near = this.near(n); return this.pins.some(p => Math.abs(p - n.s) <= near); }
+  private pinned(n: LineNote): Pin | undefined { const near = this.near(n); return this.pins.find(p => Math.abs(p.s - n.s) <= near); }
   private x(n: { at: number }): number { return this.wave.x(this.map!.toAudio(n.at)); }
   private y(n: { row: number; rows: number }): number { return TOP + ROW * (n.row + 0.5 + (this.line!.rows - n.rows) / 2); }
   private readable(): boolean {
@@ -163,7 +164,7 @@ export class TabStrip {
       font(14, 700);
       for (const n of shown) {
         const x = this.x(n), y = this.y(n), half = g.measureText(n.text).width / 2 + 2, pinned = this.pinned(n), held = this.held?.moved && this.held.note === n;
-        g.fillStyle = held || pinned ? PIN : n.at === now ? '#e0a526' : '#27302b';
+        g.fillStyle = held ? PIN : pinned ? colour(pinned) : n.at === now ? '#e0a526' : '#27302b';
         g.beginPath(); g.roundRect(x - half - 1, y - 9, half * 2 + 2, 18, 4); g.fill();
         g.fillStyle = held || pinned || n.at === now ? '#1d2420' : n.at < now ? '#a5e3c6' : '#fff';
         g.fillText(n.text, x, y + 0.5);
@@ -176,8 +177,7 @@ export class TabStrip {
       const half = note ? g.measureText(note.text).width / 2 + 5 : 7;
       g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.roundRect(this.x({ at }) - half, y - 10.5, half * 2, 21, 4); g.stroke();
     }
-    g.fillStyle = PIN;
-    for (const p of this.pins) g.fillRect(this.x({ at: line.toBars(p) }) - 0.5, 0, 1, h);
+    for (const p of this.pins) { g.fillStyle = colour(p); g.fillRect(this.x({ at: line.toBars(p.s) }) - 0.5, 0, 1, h); }
     if (wave.guide !== null) { g.fillStyle = '#fff'; g.fillRect(wave.x(wave.guide) - 0.5, 0, 1, h); }
     if (wave.loop) { g.fillStyle = '#e0a526'; for (const t of [wave.loop.a, wave.loop.b]) g.fillRect(wave.x(t) - 1.5, 0, 3, h); }
     g.fillStyle = '#fff'; g.fillRect(wave.x(pos) - 1, 0, 2, h);
