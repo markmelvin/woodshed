@@ -8,6 +8,10 @@ export interface Song {
   id: string; title: string; kind: 'file' | 'youtube'; videoId?: string; opened: number;
   speed: number; semitones: number; cents: number; volume: number;
   loop: Loop | null; sections: Section[]; trainer: Trainer; tab: TabDoc | null;
+  /** The same in every shared copy of a song, so an update can be recognised. */
+  origin?: string;
+  /** Shared without its audio, and still waiting for a copy; holds the sender's fingerprint, if any. */
+  needs?: { print: Uint8Array | null };
 }
 
 export function newSong(init: Pick<Song, 'id' | 'title' | 'kind'> & Partial<Song>): Song {

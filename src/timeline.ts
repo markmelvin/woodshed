@@ -1,7 +1,7 @@
 /** Maps positions in the recording to positions in a tab, and pure loop / tempo helpers. */
 
 /** "At `t` seconds into the recording, the tab is at `s`" (`s` = tab units; seconds for scores, systems for text tabs). */
-export interface Pin { t: number; s: number }
+export interface Pin { t: number; s: number; /** Placed by auto-align rather than by hand, and how sure it was. */ auto?: 'sure' | 'unsure' }
 
 /** Adds a pin, dropping any existing ones it contradicts (both axes must keep increasing). */
 export function addPin(pins: Pin[], pin: Pin): Pin[] {

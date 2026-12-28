@@ -1,3 +1,4 @@
+import { EXTENSION, pack, retime, unpack } from './bundle';
 import { FilePlayer } from './engine/file-player';
 import { audioContext, type Player } from './engine/player';
 import { canRecord, MAX_MINUTES, Recorder } from './engine/recorder';
@@ -5,6 +6,7 @@ import { canRetune, YouTubePlayer } from './engine/youtube-player';
 import { parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
 import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
 import { movePins, playOrder } from './tabs/repeats';
+import { fingerprint, matchRecordings } from './match';
 import { Guide } from './tabs/guide';
 import type { TabView } from './tabs/tabview';
 import { findOnsets, nearest } from './onsets';
@@ -59,16 +61,16 @@ async function showLibrary(): Promise<void> {
   session++;
   flush();
   closeSong();
-  $('library').hidden = false; $('practice').hidden = true; input('title').hidden = true; $('share').hidden = $('export').hidden = true;
+  $('library').hidden = false; $('practice').hidden = true; input('title').hidden = true; $('share').hidden = $('export').hidden = $('send').hidden = true;
   document.title = 'Woodshed';
   const songs = await listSongs().catch(() => [] as Song[]);
   $('recent').hidden = !songs.length;
   $('songs').replaceChildren(...songs.map(s => {
     const li = document.createElement('li'), open = button(s.title, () => { void openSaved(s.id); }), small = document.createElement('small');
     open.className = 'name';
-    small.textContent = [s.kind === 'youtube' ? 'YouTube' : 'file', s.tab ? 'tab' : ''].filter(Boolean).join(', ');
+    small.textContent = [s.kind === 'youtube' ? 'YouTube' : s.needs ? 'needs your copy of the audio' : 'file', s.tab ? 'tab' : ''].filter(Boolean).join(', ');
     open.append(small);
-    li.append(open, ...(s.kind === 'file' ? [button('Export audio', () => { void exportAudio(s); })] : []), button('Remove', async () => {
+    li.append(open, ...(s.kind === 'file' && !s.needs ? [button('Export audio', () => { void exportAudio(s); })] : []), button('Remove', async () => {
       if (confirm(`Remove “${s.title}” with its loops and tab from this browser?`)) { await deleteSong(s.id); void showLibrary(); }
     }));
     return li;
@@ -93,7 +95,7 @@ async function openSaved(id: string): Promise<void> {
     const saved = await getSong(id);
     if (!saved) throw new Error('That song is no longer saved here.');
     const audio = saved.kind === 'file' ? await getAudio(id) : undefined;
-    if (saved.kind === 'file' && !audio) throw new Error('The audio for that song is no longer saved here. Open the file again.');
+    if (saved.kind === 'file' && !audio) { askForAudio(saved); return; }
     await openSong(saved, audio);
   } catch (e) { fail(e); }
 }
@@ -110,12 +112,68 @@ async function exportAudio(s: Song): Promise<void> {
   try {
     const audio = s === song && songAudio ? songAudio : await getAudio(s.id);
     if (!audio) throw new Error('The audio for that song is no longer saved here.');
-    const original = audio instanceof File ? /\.\w{2,5}$/.exec(audio.name)?.[0] : undefined;
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(audio);
-    link.download = `${s.title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/[. ]+$/, '') || 'Song'}${original ?? '.wav'}`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    download(audio, s.title, (audio instanceof File && /\.\w{2,5}$/.exec(audio.name)?.[0]) || '.wav');
+  } catch (e) { fail(e); }
+}
+function download(data: Blob, title: string, extension: string): void {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(data);
+  link.download = `${title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/[. ]+$/, '') || 'Song'}${extension}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+// ---------- sharing ----------
+/** Saves the open song as one file that another Woodshed can open. */
+async function sendSong(withAudio: boolean): Promise<void> {
+  const s = song, audio = songAudio;
+  if (!s) return;
+  s.origin ??= crypto.randomUUID();
+  save();
+  const print = audio && fingerprint(await decode(audio));
+  download(await pack(s, print, withAudio ? audio : null), s.title, EXTENSION);
+}
+/** The song that the next audio file or recording belongs to. */
+let wanted: Song | null = null;
+function askForAudio(s: Song): void {
+  s.needs ??= { print: null };
+  wanted = s;
+  $('need-title').textContent = s.title;
+  $<HTMLDialogElement>('need').showModal();
+}
+async function attachAudio(s: Song, audio: Blob): Promise<void> {
+  if (await openSong(s, audio)) await keepAudio(s.id, audio).catch(() => notify('There is no room to keep this song’s audio in the browser. You can practise now, but will need to add it again next time.'));
+}
+/** Moves shared sync points onto this copy of the recording. False when it is the wrong one. */
+function fitToAudio(s: Song, buffer: AudioBuffer): string | false {
+  const print = s.needs?.print, timed = s.tab?.pins.length || s.sections.length || s.loop;
+  const fit = print && matchRecordings(print, fingerprint(buffer));
+  if (print && !fit && !confirm('This does not sound like the recording the song was shared with. Use it anyway?')) return false;
+  delete s.needs;
+  if (fit) retime(s, fit);
+  return !print || !timed ? '' : fit ? 'Your copy matches, and the tab and loops have been lined up with it.' : 'The tab and loops may start early or late with this recording. Drag a tab note to where you hear it to put that right.';
+}
+async function openShared(file: File): Promise<void> {
+  try {
+    const { song: s, audio, print } = await unpack(file);
+    const mine = (await listSongs()).find(o => o.origin === s.origin || (s.videoId && o.videoId === s.videoId));
+    let own: Blob | undefined;
+    if (mine) {
+      const dialog = $<HTMLDialogElement>('clash');
+      $('clash-title').textContent = mine.title;
+      dialog.returnValue = '';
+      dialog.showModal();
+      await new Promise(r => dialog.addEventListener('close', r, { once: true }));
+      if (!dialog.returnValue) return;
+      if (dialog.returnValue === 'update') { s.id = mine.id; own = await getAudio(mine.id); }
+    } else if (s.videoId) s.id = `yt:${s.videoId}`;
+    if (s.kind === 'youtube') { await openSong(s); return; }
+    if (audio) { await attachAudio(s, audio); return; }
+    s.needs = { print };
+    if (own) { await attachAudio(s, own); return; }
+    await saveSong(s);
+    await showLibrary();
+    askForAudio(s);
   } catch (e) { fail(e); }
 }
 /** Stores audio, and asks the browser not to clear it when disk space runs low. */
@@ -124,7 +182,8 @@ async function keepAudio(id: string, audio: Blob): Promise<void> {
   await saveAudio(id, audio);
 }
 
-async function openRecording(audio: Blob): Promise<void> {
+async function openRecording(audio: Blob, target: Song | null): Promise<void> {
+  if (target) { await attachAudio(target, audio); return; }
   const id = `rec:${Date.now()}`;
   const when = new Date().toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   if (!await openSong(newSong({ id, title: `Recording, ${when}`, kind: 'file' }), audio)) return;
@@ -152,7 +211,7 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
   closeSong();
   const mine = ++session;
   notify('');
-  $('library').hidden = true; $('practice').hidden = false; input('title').hidden = false; $('share').hidden = next.kind !== 'youtube'; $('export').hidden = next.kind !== 'file';
+  $('library').hidden = true; $('practice').hidden = false; input('title').hidden = false; $('share').hidden = next.kind !== 'youtube'; $('export').hidden = next.kind !== 'file'; $('send').hidden = false;
   song = next; songAudio = audio ?? null;
   song.opened = Date.now();
   $('video').hidden = next.kind !== 'youtube';
@@ -161,13 +220,13 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
   showTitle(); renderAll();
   await openTab(song.tab).catch(fail);
   if (mine !== session) return false;
+  let message = '';
   try {
     let loaded: Player;
     if (audio) {
-      let buffer: AudioBuffer;
-      try { buffer = await audioContext().decodeAudioData(await audio.arrayBuffer()); }
-      catch { throw new Error('This browser cannot decode that file. Try an MP3, WAV, FLAC or M4A.'); }
+      const buffer = await decode(audio);
       if (mine !== session) return false;
+      if (next.needs) { const fitted = fitToAudio(next, buffer); if (fitted === false) { song = null; await showLibrary(); return false; } message = fitted; }
       wave.wave = computeWave(buffer);
       onsets = findOnsets(buffer);
       loaded = await FilePlayer.create(buffer);
@@ -195,7 +254,12 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
   player.setVolume(song.volume);
   changed();
   if (song.loop) jump(song.loop.a);
+  if (message) notify(message);
   return true;
+}
+async function decode(audio: Blob): Promise<AudioBuffer> {
+  try { return await audioContext().decodeAudioData(await audio.arrayBuffer()); }
+  catch { throw new Error('This browser cannot decode that file. Try an MP3, WAV, FLAC or M4A.'); }
 }
 
 // ---------- applying settings ----------
@@ -301,10 +365,10 @@ async function stopRecording(message = ''): Promise<void> {
   recorder = null;
   clearInterval(recTimer);
   try {
-    const audio = await rec.finish();
+    const audio = await rec.finish(), target = wanted;
     recordView(false);
     $<HTMLDialogElement>('record').close();
-    await openRecording(audio);
+    await openRecording(audio, target);
     if (message) notify(message);
   } catch (e) { recordView(false, (e as Error).message); }
 }
@@ -550,7 +614,7 @@ requestAnimationFrame(frame);
 
 // ---------- wiring ----------
 click('home', showLibrary);
-input('file').onchange = () => { const f = input('file').files?.[0]; input('file').value = ''; if (f) void openFile(f); };
+input('file').onchange = () => { const f = input('file').files?.[0]; input('file').value = ''; if (f) void openAny(f); };
 input('tab-file').onchange = () => { const f = input('tab-file').files?.[0]; input('tab-file').value = ''; if (f) void openTabFile(f); };
 $('yt-form').addEventListener('submit', e => {
   e.preventDefault();
@@ -565,11 +629,28 @@ click('share', async () => {
   try { await navigator.clipboard.writeText(url); notify('Link copied. It opens this video with your speed and loop.'); }
   catch { prompt('Copy this link', url); }
 });
-click('rec-open', () => {
+click('send', () => {
+  if (!song) return;
+  input('send-audio').checked = false;
+  $('send-choice').hidden = $('send-hint').hidden = song.kind !== 'file';
+  $<HTMLDialogElement>('send-box').showModal();
+});
+click('send-save', async () => {
+  const go = $<HTMLButtonElement>('send-save');
+  go.disabled = true;
+  try { await sendSong(input('send-audio').checked); } catch (e) { fail(e); }
+  go.disabled = false;
+  $<HTMLDialogElement>('send-box').close();
+});
+input('need-file').onchange = () => { const f = input('need-file').files?.[0], s = wanted; input('need-file').value = ''; if (f && s) { $<HTMLDialogElement>('need').close(); void attachAudio(s, f); } };
+click('need-record', () => { const s = wanted; $<HTMLDialogElement>('need').close(); openRecorder(s); });
+click('rec-open', () => openRecorder(null));
+function openRecorder(target: Song | null): void {
+  wanted = target;
   if (!canRecord()) { notify('This browser cannot record what is playing. Use Chrome or Edge on a computer.'); return; }
   recordView(false);
   $<HTMLDialogElement>('record').showModal();
-});
+}
 click('rec-start', startRecording);
 click('rec-stop', () => stopRecording());
 click('rec-cancel', discardRecording);
@@ -677,11 +758,12 @@ addEventListener('drop', e => {
   dragDepth = 0; document.body.classList.remove('dragging');
   const file = e.dataTransfer?.files[0];
   if (!file || document.querySelector('dialog[open]')) return;
-  if (!/\.(gp\w?|gpx|xml|musicxml|mxl|txt|tab)$/i.test(file.name)) void openFile(file);
+  if (!/\.(gp\w?|gpx|xml|musicxml|mxl|txt|tab)$/i.test(file.name)) void openAny(file);
   else if (song) void openTabFile(file);
   else notify('Open the song first, then drop its tab.');
 });
 
+function openAny(file: File): Promise<void> { return file.name.toLowerCase().endsWith(EXTENSION) || file.name.toLowerCase().endsWith(`${EXTENSION}.zip`) ? openShared(file) : openFile(file); }
 function route(): void {
   const shared = parseShareHash(location.hash);
   if (shared) void openYouTube(shared.videoId, shared); else if (!song) void showLibrary();

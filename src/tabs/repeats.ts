@@ -177,7 +177,7 @@ export function movePins(pins: Pin[], from: number[], to: number[]): Pin[] {
     const places = to.flatMap((s, i) => (s === system ? [i] : []));
     if (!places.length) continue;
     const s = places[Math.min(pass, places.length - 1)] + (p.s - at);
-    if (!moved.length || s > moved.at(-1)!.s) moved.push({ t: p.t, s });
+    if (!moved.length || s > moved.at(-1)!.s) moved.push({ ...p, s });
   }
   return moved;
 }

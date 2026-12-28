@@ -17,6 +17,14 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 
 **YouTube** videos play in YouTube's own player, which handles speed in 5% steps. YouTube cannot retune, so changing the pitch opens the video in a second window and asks you to share that tab's sound, which is then shifted live. This needs Chrome or Edge on a computer. Nothing is downloaded. *Copy link* shares the video with your speed, pitch and loop, but not your tab. Whoever opens it has to set the pitch again.
 
+## Sharing a song
+
+*Share song* saves one `.woodshed` file with the tab, sync points, loops, sections, speed and tuning. Whoever gets it opens it like any song file. Nothing is uploaded.
+
+The audio is left out unless you tick *Include the audio*, which you should only do if you have the right to share the recording. Without it, the other person adds their own copy or records it. The file carries a fingerprint of the original (how suddenly the sound swells, 100 times a second), and Woodshed uses it to line the tab and loops up with their copy, including one that starts at a different moment or runs very slightly fast. It says so if the recording does not match. Opening a newer version of a song you already have offers to update yours, keeping your audio.
+
+A `.woodshed` file is a zip, with settings in `song.json`.
+
 ## Tabs
 
 Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back as a file or pasted text.
@@ -60,4 +68,4 @@ node e2e/youtube.mjs           # same, against real YouTube (not run in CI)
 
 Every push to `main` is tested and published to GitHub Pages.
 
-Built on [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT) and [alphaTab](https://alphatab.net/) (MPL-2.0).
+Built on [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT), [alphaTab](https://alphatab.net/) (MPL-2.0) and [fflate](https://github.com/101arrowz/fflate) (MIT).

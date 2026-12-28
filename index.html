@@ -14,6 +14,7 @@
   <button id="home" class="brand" title="Your songs">Woodshed</button>
   <input id="title" aria-label="Song title" hidden>
   <button id="export" title="Save this song's audio as a file" hidden>Export audio</button>
+  <button id="send" title="Save this song, its tab and loops as one file for someone else" hidden>Share song</button>
   <button id="share" hidden>Copy link</button>
   <a class="coffee" href="https://buymeacoffee.com/markmelvin" target="_blank" rel="noopener" aria-label="Buy me a coffee"><span aria-hidden="true">☕</span><span class="words"> Buy me a coffee</span></a>
 </header>
@@ -23,7 +24,7 @@
   <h1>Learn it slow. Play it at speed.</h1>
   <p class="lede">Slow a song down without changing its pitch, retune it to match your guitar, loop the hard bars and follow the tab.</p>
   <div class="open">
-    <label id="drop" class="drop"><input id="file" type="file" accept="audio/*,video/mp4,video/webm,.flac,.m4a,.opus"><strong>Open a song file</strong><span>or drop it here. It stays on this device.</span></label>
+    <label id="drop" class="drop"><input id="file" type="file" accept="audio/*,video/mp4,video/webm,.flac,.m4a,.opus,.woodshed"><strong>Open a song file</strong><span>or drop it here. It stays on this device. Shared .woodshed songs open here too.</span></label>
     <div class="card"><strong>Record what’s playing</strong><span>Spotify, a streaming site, anything you can hear on this computer.</span><button id="rec-open" class="primary">Record…</button></div>
     <form id="yt-form" class="card"><label for="yt-url"><strong>Practise from YouTube</strong></label><div class="row"><input id="yt-url" placeholder="Paste a video link" autocomplete="off"><button class="primary">Open</button></div></form>
   </div>
@@ -125,6 +126,27 @@
     <div class="row"><button id="rec-stop" class="primary">Stop and practise</button><button id="rec-cancel">Discard</button></div>
   </div>
   <p class="error" id="rec-error"></p>
+</dialog>
+
+<dialog id="send-box">
+  <h2>Share this song</h2>
+  <p>Saves one file with the tab, sync points, loops, speed and tuning. Send it any way you like; whoever gets it opens it in Woodshed. Nothing is uploaded.</p>
+  <label id="send-choice"><input id="send-audio" type="checkbox"> Include the audio</label>
+  <p class="hint" id="send-hint">Without the audio, they add their own copy of the song and Woodshed lines everything up with it. Include it only if you have the right to share the recording.</p>
+  <div class="row"><button id="send-save" class="primary">Save file</button><form method="dialog"><button>Cancel</button></form></div>
+</dialog>
+
+<dialog id="need">
+  <h2>Add your copy of the song</h2>
+  <p><b id="need-title"></b> was saved without its audio. Open your own copy, or record it while it plays. If it is the same recording, Woodshed lines the tab and loops up with it.</p>
+  <label class="drop small"><input id="need-file" type="file" accept="audio/*,video/mp4,video/webm,.flac,.m4a,.opus"><strong>Open a song file</strong></label>
+  <div class="row"><button id="need-record">Record it…</button><form method="dialog"><button>Later</button></form></div>
+</dialog>
+
+<dialog id="clash">
+  <h2>You already have this song</h2>
+  <p>Update <b id="clash-title"></b> with the shared tab, sync points, loops and settings? This replaces yours.</p>
+  <form method="dialog" class="row"><button value="update" class="primary">Update mine</button><button value="both">Keep both</button><button value="">Cancel</button></form>
 </dialog>
 
 <dialog id="retune">
