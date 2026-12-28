@@ -81,7 +81,8 @@ export function assemble(pages: Page[]): Assembled {
   const doubts: string[] = [];
   const staves = pages.flatMap(p => p.reading.staves), size = (n: number) => staves.filter(s => s.lines.length === n).reduce((a, s) => a + 1 + s.bars.reduce((c, b) => c + b.beats.length, 0), 0);
   const rows = staves.map(s => s.lines.length).sort((a, b) => size(b) - size(a))[0];
-  if (staves.some(s => s.lines.length !== rows && s.bars.some(b => b.beats.length))) doubts.push(`Only the lines with ${rows} strings were used. Bring in the other instrument separately.`);
+  const other = staves.filter(s => s.lines.length !== rows && s.bars.some(b => b.beats.length)), left = other.map(s => [s.bars[0].number, s.bars.at(-1)!.number]).filter(b => b.every(n => n !== null)).map(([a, b]) => (a === b ? a : `${a} to ${b}`));
+  if (other.length) doubts.push(`Only the lines with ${rows} strings were used${left.length ? `, so bars ${left.join(', ')} were left out` : ''}. If they are another instrument, bring it in separately.`);
   const all: PageBar[] = [];
   for (const b of [...pages].sort((a, b) => firstBar(a) - firstBar(b)).flatMap(p => barsOf(p, rows))) {
     // Pictures may overlap: keep the copy that can be seen best.
@@ -100,11 +101,10 @@ export function assemble(pages: Page[]): Assembled {
   doubt('has a rhythm that did not add up, so its notes are placed by eye.', 'have a rhythm that did not add up, so their notes are placed by eye.', b => !b.counted);
 
   const order = playingOrder(all.map(b => b.bar)), wide = names.some(n => n.length > 1);
-  // Enough columns for the shortest note; more when two-digit frets would touch.
-  const fits = (cols: number) => all.every(({ bar }) => bar.beats.every((b, i) => { const c = b.at * cols, next = bar.beats[i + 1], need = Math.max(0, ...b.notes.map(n => n.fret.length + (n.held ? 1 : 0))); return Math.abs(c - Math.round(c)) < 0.01 && (!next || !need || (next.at - b.at) * cols >= need + (next.notes.some(n => n.held) ? 1 : 0)); }));
-  const cols = [16, 32, 48, 64, 96].find(fits) ?? 64;
+  // Enough columns for the shortest note, and for a dash between two numbers on a string: "170" could be anything.
+  const fits = (bar: PicBar, cols: number) => bar.beats.every((b, i) => { const c = b.at * cols, next = bar.beats[i + 1], need = Math.max(0, ...b.notes.map(n => n.fret.length + (n.held ? 1 : 0) + (next?.notes.some(m => m.row === n.row) ? 1 : 0))); return Math.abs(c - Math.round(c)) < 0.01 && (!next || !need || Math.round((next.at - b.at) * cols) >= need + (next.notes.some(n => n.held) ? 1 : 0)); });
   const cell = (bar: PicBar): string[] => {
-    const width = Math.max(4, Math.round(bar.meter * cols)), lines = Array.from({ length: rows }, () => Array<string>(width + 1).fill('-'));
+    const cols = [16, 32, 48, 64, 96, 128, 192].find(c => fits(bar, c)) ?? 192, width = Math.max(4, Math.round(bar.meter * cols)), lines = Array.from({ length: rows }, () => Array<string>(width + 1).fill('-'));
     bar.beats.forEach((b: Beat, i) => {
       const col = Math.round(b.at * cols) + 1, end = bar.beats[i + 1] ? Math.round(bar.beats[i + 1].at * cols) : width;
       for (const n of b.notes) {

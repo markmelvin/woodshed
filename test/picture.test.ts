@@ -23,13 +23,22 @@ const line = (text: string) => { const b = parseTextTab(text), n = b.filter(x =>
 describe('tab from pictures', () => {
   it('writes a tab that plays at the right moments', () => {
     const out = assemble([page([bar(1, [[0, 3, '0'], [6, 2, '12'], [8, 2, 'x']]), bar(2, [[0, 0, '(5)'], [4, 0, '7']])], [], [['Verse', 100], ['2', 110]], ['G', 'D', 'A', 'D'])]);
-    expect(out.text).toBe(['[Verse 2]', 'G|-----------------|(5)-7------------|', 'D|-----------------|-----------------|', 'A|-------12x-------|-----------------|', 'D|-0---------------|-----------------|'].join('\n').replace('(5)-7------------', '(5)--7-----------'));
+    expect(out.text).toBe(['[Verse 2]', 'G|---------------------------------|(5)--7-----------|', 'D|---------------------------------|-----------------|', 'A|-------------12--x---------------|-----------------|', 'D|-0-------------------------------|-----------------|'].join('\n'));
     expect(line(out.text).notes.map(n => [n.at, n.text])).toEqual([[0, '0'], [0.375, '12'], [0.5, 'x'], [1, '(5)'], [1.25, '7']]);
     expect(out.doubts).toEqual([]);
   });
   it('makes room when two-digit frets follow each other quickly', () => {
     const out = assemble([page([bar(1, [[0, 0, '10'], [1, 0, '12'], [2, 0, '14']])])]);
     expect(line(out.text).notes.map(n => [n.at, n.text])).toEqual([[0, '10'], [1 / 16, '12'], [2 / 16, '14']]);
+  });
+  it('never lets two numbers on a string touch', () => {
+    const out = assemble([page([bar(1, [[0, 0, '17'], [2, 0, '0'], [3, 0, '0'], [4, 0, '16'], [5, 0, '0']]), bar(2, [[0, 0, '3']])])]);
+    expect(line(out.text).notes.map(n => [n.at, n.text])).toEqual([[0, '17'], [2 / 16, '0'], [3 / 16, '0'], [4 / 16, '16'], [5 / 16, '0'], [1, '3']]);
+  });
+  it('says which bars were left out for having other strings', () => {
+    const five = { ...staff([bar(3, [[0, 0, '1']]), bar(4, [])]), lines: [0, 10, 20, 30, 40] }, p = page([bar(1, [[0, 0, '1']]), bar(2, [[0, 0, '1']])]);
+    p.reading.staves.push(five);
+    expect(assemble([p]).doubts).toEqual(['Only the lines with 4 strings were used, so bars 3 to 4 were left out. If they are another instrument, bring it in separately.']);
   });
   it('writes repeats and their endings out', () => {
     const b = (opens = false, closes = false, ending = false) => ({ opens, closes, ending });

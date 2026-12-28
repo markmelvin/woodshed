@@ -3,7 +3,7 @@ import { blobs, drawTemplates, recognise, type Blob, type Box, type Ink, type Te
 
 export interface PicNote { row: number; /** a number, or x for a dead note */ fret: string; /** in brackets */ held: boolean; box: Box; sure: boolean; /** b = bend, \ and / = slide, ~ = vibrato */ mark: string }
 /** `length` in whole notes, 0 while unknown. A beat without notes is a rest or something still ringing. */
-export interface Beat { x: number; at: number; length: number; rest: boolean; notes: PicNote[] }
+export interface Beat { x: number; at: number; length: number; rest: boolean; /** the lengths a rest of this shape can have, likeliest first */ might?: number[]; notes: PicNote[] }
 export interface PicBar { /** ink that looks like a note but could not be read, or a stem with nothing to it */ unread: boolean; /** something hides part of it */ covered: boolean; x0: number; x1: number; number: number | null; beats: Beat[]; opens: boolean; closes: boolean; /** under a bracket: played on one pass of a repeat only */ ending: boolean; /** a whole bar in whole notes */ meter: number; /** false when the rhythm did not add up and went by spacing instead */ counted: boolean }
 export interface PicStaff { lines: number[]; gap: number; x0: number; x1: number; bars: PicBar[]; tuning: string[]; /** something is drawn below it to show the rhythm */ stems: boolean }
 export interface Reading { width: number; height: number; staves: PicStaff[]; /** how far below a staff its stems end, in string distances */ foot: number }
@@ -34,8 +34,11 @@ function longLines({ width, height, ink }: Ink): Line[] {
   for (let y = 0; y < height; y++) {
     if (rows[y].length < floor) continue;
     let end = y; while (end + 1 < height && rows[end + 1].length >= floor) end++;
+    // A long flat slur may lie right on a string: only the longest rows are the string itself.
+    const best = rows.slice(y, end + 1).reduce((a, b) => (b.length > a.length ? b : a));
+    let a = best.y, b = best.y; while (a > y && rows[a - 1].length > best.length * 0.5) a--; while (b < end && rows[b + 1].length > best.length * 0.5) b++;
     // A stroke two pixels thick is centred between them.
-    if (end - y < 6) { let w = 0, s = 0; for (let k = y; k <= end; k++) { w += rows[k].length; s += k * rows[k].length; } out.push({ ...rows.slice(y, end + 1).reduce((a, b) => (b.length > a.length ? b : a)), y: s / w }); }
+    if (b - a < 6) { let w = 0, s = 0; for (let k = a; k <= b; k++) { w += rows[k].length; s += k * rows[k].length; } out.push({ ...best, y: s / w }); }
     y = end;
   }
   return out;
@@ -115,6 +118,7 @@ function readString(ink: Ink, { gap, x0, x1 }: Frame, y: number, row: number, te
     for (let r = top; r < top + rows; r++) for (let x = Math.max(0, Math.floor(from)); x < Math.min(width, to); x++) if (ink.ink[r * width + x] > 0.3) { n++; break; }
     return n >= rows * 0.9;
   };
+  const hangs = (b: Box) => { for (let r = Math.max(0, Math.round(y - gap * 0.6)); r < b.y; r++) { let any = false; for (let x = Math.max(0, Math.floor(b.x) - 1); x <= Math.min(width - 1, b.x + b.w); x++) if (ink.ink[r * width + x] > 0.25) any = true; if (!any) return false; } return true; };
   return groups.flatMap(g => {
     let text = '', sure = true;
     for (const b of g) {
@@ -122,7 +126,8 @@ function readString(ink: Ink, { gap, x0, x1 }: Frame, y: number, row: number, te
       for (const p of parts) {
         const r = recognise(ink, p, templates);
         if (r.score < 0.55) return [];
-        if (r.score < 0.75 || r.lead < 0.05) sure = false;
+        // Numbers stand clear of what is above them; the curve of a bend does not.
+        if (r.score < 0.75 || r.lead < 0.05) { if (hangs(p)) return []; sure = false; }
         text += r.char;
       }
     }
@@ -163,9 +168,27 @@ function stemFoot(staves: { s: Frame; strokes: Upstroke[]; notes: PicNote[] }[])
   return best.length ? { foot, peak: best.map(x => x.peak).sort((a, b) => a - b)[best.length >> 1] } : null;
 }
 interface Stem { x: number; /** in whole notes */ length: number }
+/** Brackets with a number under the stems: so many notes in the time of fewer. */
+function tuplets(ink: Ink, s: Frame, end: number): { x0: number; x1: number; share: number }[] {
+  const { width, height } = ink, { gap } = s, out: { x0: number; x1: number; share: number }[] = [];
+  for (let y = Math.round(end + gap * 0.4); y < Math.min(height - 1, end + gap * 1.6); y++) {
+    const runs: { x0: number; x1: number }[] = [];
+    for (let x = s.x0, from = x; x <= Math.min(width, s.x1 + 2); x++) { if (x < width && x < s.x1 + 2 && ink.ink[y * width + x] > 0.2) continue; if (x - from >= gap * 0.4) runs.push({ x0: from, x1: x }); from = x + 1; }
+    runs.slice(1).forEach((b, i) => {
+      const a = runs[i], room = b.x0 - a.x1, centre = (a.x1 + b.x0) / 2;
+      if (room < gap * 0.35 || room > gap * 1.8 || Math.abs(centre - (a.x0 + b.x1) / 2) > gap * 0.4 || out.some(o => a.x0 < o.x1 && b.x1 > o.x0)) return;
+      const digit = blobs(ink, { x: a.x1 + 1, y: Math.round(y - gap * 0.55), w: room - 2, h: Math.round(gap * 1.1) }, 0.2).filter(c => c.h > gap * 0.3 && c.h < gap * 0.9);
+      if (digit.length !== 1) return;
+      const r = recognise(ink, digit[0], digits!.filter(t => '35679'.includes(t.char)));
+      if (r.score > 0.5) out.push({ x0: a.x0, x1: b.x1, share: { 3: 2 / 3, 5: 4 / 5, 6: 2 / 3, 7: 4 / 7, 9: 8 / 9 }[Number(r.char)]! });
+    });
+  }
+  return out;
+}
 /** Note lengths from stems with their beams, flags and dots. */
 function readRhythm(ink: Ink, s: Frame, strokes: Upstroke[], { foot, peak }: { foot: number; peak: number }): Stem[] {
   const { width } = ink, { gap } = s, end = Math.round(s.lines.at(-1)! + foot * gap), at = (x: number, y: number) => (x < 0 || x >= width ? 0 : ink.ink[y * width + x]);
+  const groups = tuplets(ink, s, end);
   return strokes.filter(f => Math.abs(f.y1 - end) <= Math.max(2, gap * 0.13) && f.peak > peak * 0.6).map(f => {
     /** Strokes of some thickness crossed on the way down at `x`. */
     const across = (x: number, thick: number, level = 0.25) => { let n = 0; for (let y = f.y0, from = y; y <= f.y1 + 1; y++) { if (y <= f.y1 && at(x, y) > level) continue; if (y - from >= thick) n++; from = y + 1; } return n; };
@@ -179,7 +202,7 @@ function readRhythm(ink: Ink, s: Frame, strokes: Upstroke[], { foot, peak }: { f
       const seen = Array.from({ length: Math.round(gap * 0.15) }, (_, i) => across(f.x + Math.round(gap * 0.18) + i, 1, 0.12)).filter(Boolean).sort((a, b) => a - b);
       beams = seen[(seen.length - 1) >> 1] ?? 1;
     }
-    return { x: f.x, length: (f.y1 - f.y0 < gap * 1.25 ? 1 / 2 : 1 / 4 / 2 ** beams) * (dot ? 1.5 : 1) };
+    return { x: f.x, length: (f.y1 - f.y0 < gap * 1.25 ? 1 / 2 : 1 / 4 / 2 ** beams) * (dot ? 1.5 : 1) * (groups.find(t => f.x > t.x0 - gap * 0.3 && f.x < t.x1 + gap * 0.3)?.share ?? 1) };
   });
 }
 
@@ -215,11 +238,11 @@ function readTuning(ink: Ink, s: Frame, letters: Template[], signs: Template[]):
 }
 /** Bends, slides and vibrato. */
 function readMarks(ink: Ink, s: Frame, notes: PicNote[], others: Blob[]): void {
-  const { gap } = s, top = s.lines[0], thin = blobs(ink, { x: s.x0, y: top - gap * 0.7, w: s.x1 - s.x0, h: s.lines.at(-1)! - top + gap }, 0.3);
+  const { gap } = s, top = s.lines[0], thin = blobs(ink, { x: s.x0, y: top - gap * 1.7, w: s.x1 - s.x0, h: s.lines.at(-1)! - top + gap * 2 }, 0.3);
   for (const n of notes) {
     const right = n.box.x + n.box.w, y = n.box.y + n.box.h / 2;
-    // A bend is a thin line from beside or above the number to over the staff.
-    if (thin.some(b => b.y < top - gap * 0.4 && b.h > gap * 0.8 && b.size < b.w * b.h * 0.5 + b.h * 3 && b.x < right + gap * 1.2 && b.x + b.w > n.box.x + n.box.w * 0.3 && b.x > n.box.x - gap * 0.2 && Math.abs(b.y + b.h - y) < gap * 0.95 + (n.row ? 0 : gap))) n.mark = 'b';
+    // A bend is a thin line from beside or above the number to high over the staff; slurs stay low.
+    if (thin.some(b => b.y < top - gap * 1.4 && b.h > gap * 0.8 && b.size < b.w * b.h * 0.5 + b.h * 3 && b.x < right + gap * 1.2 && b.x + b.w > n.box.x + n.box.w * 0.3 && b.x > n.box.x - gap * 0.2 && Math.abs(b.y + b.h - y) < gap * 0.95 + (n.row ? 0 : gap))) n.mark = 'b';
     const slide = others.find(b => b.x >= right && b.x < right + gap * 0.6 && Math.abs(b.y + b.h / 2 - y) < gap * 0.35 && b.h > gap * 0.25 && b.h < gap * 0.9 && b.w > gap * 0.3 && b.w < gap * 2.5 && b.size < b.w * b.h * 0.6);
     if (slide) {
       const half = (up: boolean) => { let v = 0; for (let y = slide.y; y < slide.y + slide.h; y++) for (let x = slide.x; x < slide.x + slide.w; x++) if (((x - slide.x) / slide.w < 0.5) === ((y - slide.y) / slide.h > 0.5) === up) v += ink.ink[y * ink.width + x]; return v; };
@@ -289,12 +312,12 @@ function readPixels(pixels: Pixels): Reading {
       for (const st of stems) if (inside(st.x)) { const c = add(st.x); c.x = st.x; c.length = st.length; }
       for (const n of notes) if (inside(middle(n.box))) add(middle(n.box)).notes.push(n);
       // A rest stands in the middle of the staff, clear of any beat.
-      for (const b of others) if (inside(middle(b)) && !others.some(o => o !== b && o.size > 3 && Math.abs(middle(o) - middle(b)) < gap * 0.8) && Math.abs(b.y + b.h / 2 - (top + bottom) / 2) < gap * 1.3 && b.w > gap * 0.3 && b.w < gap * 1.2 && b.h > gap * 0.25 && b.h < gap * 3.2 && !dots.includes(b) && !columns.some(c => Math.abs(c.x - middle(b)) < gap * 0.8) && b.size > b.w * b.h * 0.2) add(middle(b)).rest = true;
+      for (const b of others) if (inside(middle(b)) && !others.some(o => o !== b && o.size > 3 && Math.abs(middle(o) - middle(b)) < gap * 0.8) && Math.abs(b.y + b.h / 2 - (top + bottom) / 2) < gap * 1.3 && b.w > gap * 0.3 && b.w < gap * 1.2 && b.h > gap * 0.25 && b.h < gap * 3.2 && !dots.includes(b) && !columns.some(c => Math.abs(c.x - middle(b)) < gap * 0.8) && b.size > b.w * b.h * 0.2 && (b.h > gap * 0.9 || (b.w > gap * 0.7 && b.size > b.w * b.h * 0.8))) Object.assign(add(middle(b)), { rest: true, might: b.h <= gap * 0.9 ? [1 / 2, 1] : b.h < gap * 1.5 ? [1 / 8] : [1 / 4, 1 / 16] });
       // Nothing starts in a bar without any note: such strokes are letters.
       if (!columns.some(c => c.notes.length)) columns.length = 0;
       const covered = hidden.includes(x0) || hidden.includes(x1) || s.lines.some(y => { let n = 0; for (let x = x0; x < x1; x++) if (Math.max(raw.ink[Math.floor(y) * raw.width + x], raw.ink[Math.ceil(y) * raw.width + x]) > 0.1) n++; return n < (x1 - x0) * 0.25; });
       const tied = (x: number) => others.some(b => b.w > gap * 0.7 && b.h < gap * 0.8 && Math.abs(b.x + b.w - x) < gap * 0.8);
-      const unread = columns.some(c => !c.notes.length && !c.rest && !tied(c.x)) || others.some(b => inside(middle(b)) && b.h > gap * 0.5 && b.h < gap * 0.95 && b.w > gap * 0.12 && b.w < gap * 1.8 && b.size > b.w * b.h * 0.35 && s.lines.some(y => Math.abs(b.y + b.h / 2 - y) < gap * 0.2) && !columns.some(c => c.rest && Math.abs(c.x - middle(b)) < gap));
+      const unread = columns.some(c => !c.notes.length && !c.rest && !tied(c.x)) || others.some(b => inside(middle(b)) && b.h > gap * 0.5 && b.h < gap * 0.95 && b.w > gap * 0.12 && b.w < gap * 1.8 && b.size > b.w * b.h * 0.35 && s.lines.some(y => Math.abs(b.y + b.h / 2 - y) < gap * 0.2) && !columns.some(c => c.rest && Math.abs(c.x - middle(b)) < gap) && !notes.some(n => n.box.x >= b.x + b.w && n.box.x - b.x - b.w < gap * 0.4 && Math.abs(n.box.y + n.box.h / 2 - b.y - b.h / 2) < gap * 0.3)); // the diamond of a harmonic
       // The time signature: two large numbers, one above the other.
       const big = others.filter(b => inside(middle(b)) && b.h > gap * 1.5 && b.h < gap * 2.9 && b.w > gap * 0.4 && b.w < gap * 2.2 && b.x < (columns[0]?.x ?? x1)).sort((a, b) => a.y - b.y || a.x - b.x);
       const half = (upper: boolean) => Number(big.filter(b => (b.y + b.h / 2 < (top + bottom) / 2) === upper).sort((a, b) => a.x - b.x).map(b => { const c = recognise(ink, b, digits!); return c.score > 0.55 ? c.char : '?'; }).join('') || NaN);
@@ -304,9 +327,16 @@ function readPixels(pixels: Pixels): Reading {
       columns.sort((a, b) => a.x - b.x);
       return { unread, covered, x0, x1, number: labels.find(l => Math.abs(l.x - offset - x0) < gap * 0.9)?.number ?? null, beats: columns, opens: left.thick && pair(x0, x0 + gap), closes: right.thick && pair(x1 - gap * 1.2, x1), ending: bracketed, meter, counted: true };
     });
-    for (const b of bars) count(b, b.meter);
     return { ...s, bars, tuning: readTuning(raw, s, letters!, signs!), stems: stems.some(st => notes.some(n => Math.abs(middle(n.box) - st.x) < gap * 0.3)) };
   });
+  // A new time signature may be for a single bar, without a sign where the old one returns.
+  let now = 1, was: number | null = null, sign = 1;
+  for (const b of out.flatMap(s => s.bars)) {
+    if (b.meter !== sign) { was = now; now = sign = b.meter; }
+    const lengths = b.beats.map(q => q.length), attempt = (m: number) => { b.beats.forEach((q, i) => { q.length = lengths[i]; }); b.meter = m; count(b, m); return b.counted; };
+    if (attempt(now) || was === null || !b.beats.every(q => q.length && (q.might || lengths[b.beats.indexOf(q)]))) continue;
+    if (attempt(was)) { now = was; was = null; } else attempt(now);
+  }
   settleNumbers(out);
   return { width: raw.width, height: raw.height, staves: out, foot: foot?.foot ?? 0.6 };
 }
@@ -325,6 +355,11 @@ function count(bar: PicBar, meter: number): void {
   if (!beats.length) return;
   if (open.length && left > 1e-6) {
     if (open.length === 1) open[0].length = left;
+    // Several rests: the lengths their shapes allow that fill the bar.
+    else if (open.length < 7 && open.every(b => b.might)) {
+      const fill = (i: number, rest: number): number[] | null => { if (i === open.length) return Math.abs(rest) < 1e-6 ? [] : null; for (const l of open[i].might!) { const more = fill(i + 1, rest - l); if (more) return [l, ...more]; } return null; };
+      fill(0, left)?.forEach((l, i) => { open[i].length = l; });
+    }
   }
   // One dot too few, and only one note it can belong to.
   const lacking = beats.filter(b => b.length > 0 && Math.abs(b.length / 2 - left) < 1e-6);
@@ -335,7 +370,10 @@ function count(bar: PicBar, meter: number): void {
   if (bar.counted) for (const b of beats) { b.at = at; at += b.length; }
   else {
     const first = beats[0].x, room = (bar.x1 - first) || 1, start = first - bar.x0 > room * 0.3 ? 1 : 0;
-    for (const b of beats) b.at = Math.min(meter * 15 / 16, Math.round((b.x - (start ? bar.x0 : first)) / (start ? bar.x1 - bar.x0 : room) * 16 * meter) / 16);
+    const place = (b: Beat, grid: number) => Math.min(meter - 1 / grid, Math.round((b.x - (start ? bar.x0 : first)) / (start ? bar.x1 - bar.x0 : room) * grid * meter) / grid);
+    // Fine enough that no two land on the same spot.
+    const grid = [16, 32, 64].find(g => new Set(beats.map(b => place(b, g))).size === beats.length) ?? 64;
+    for (const b of beats) b.at = place(b, grid);
     beats.forEach((b, i) => { b.length = (beats[i + 1]?.at ?? meter) - b.at; });
   }
 }

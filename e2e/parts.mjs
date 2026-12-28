@@ -8,7 +8,7 @@ const GUITAR = [TEXT.split('\n\n')[0], TEXT.split('\n').slice(1, 7).join('\n')].
 const BASS = Array(2).fill(['G|--------------|', 'D|--------------|', 'A|--3--3--5--5--|', 'E|--------------|'].join('\n')).join('\n\n');
 const chips = async () => (await page.locator('#pins .chip button:first-child').allTextContents()).join(' ');
 const names = async () => (await page.locator('.part-name').allTextContents()).join(', ');
-const at = async (part, t, row) => { const b = await page.locator('.strip').nth(part).boundingBox(); return [b.x + b.width * t / 30, b.y + 20 + 21 * (row + 0.5)]; };
+const at = async (part, t, row) => { const b = await page.locator('.strip').nth(part).boundingBox(); return [b.x + b.width * t / 30, b.y + 28 + 21 * (row + 0.5)]; };
 const paste = async text => { await page.fill('#tab-text', text); await page.click('#tab-paste'); await wait(300); };
 try {
   await page.goto(server.url); await openSong(page);

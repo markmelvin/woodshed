@@ -19,6 +19,8 @@ export function drawTab(song, { dark = true, gap = 18, font = 'Arial', numbers =
     if (bar.ending) { rect(x0, top - u * 3.5, thin, u, ink.stem); rect(x0, top - u * 3.5, barWidth - u * 0.4, thin, ink.stem); write(`${bar.ending}.`, x0 + u * 0.4, top - u * 2.6, `bold ${u * 0.8}px ${font}`, ink.stem); }
     if (numbers) write(String((song.first ?? 1) + i), x0 + u * 0.4, top - u * 0.9, `bold ${u * 0.8}px ${font}`, ink.word);
     if (bar.title) write(bar.title, x0 + (bar.ending ? u * 3 : 0), top - u * 2.2, `italic ${u * 1.25}px Georgia`, ink.note);
+    // A long slur that lies almost flat on the top string.
+    if (bar.slur) { g.beginPath(); g.strokeStyle = ink.note; g.lineWidth = Math.max(1, u * 0.12); g.moveTo(x0 + u * 2.4, top + u * 0.45); g.bezierCurveTo(x0 + u * 6, top - u * 0.15, x1 - u * 6, top - u * 0.15, x1 - u * 2, top + u * 0.45); g.stroke(); }
     const foot = bottom + u * 2.6, spots = [];
     let at = 0, x = x0 + u * 2.4;
     for (const b of bar.beats) { spots.push({ x: Math.round(x), at, b }); at += b.len; x += room(b); }

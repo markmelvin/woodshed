@@ -2,7 +2,8 @@ import type { Pin, TimeMap } from '../timeline';
 import type { Waveform } from '../waveform';
 import type { LineNote, TabLine } from './line';
 
-const TOP = 20, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8', DOUBT = '#f0936b';
+/** The band with section names, then a row of bar numbers down to TOP. */
+const BAND = 17, TOP = 28, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8', DOUBT = '#f0936b';
 const colour = (p: Pin) => (p.auto === 'unsure' ? DOUBT : PIN);
 
 /** A place in the tab: a string, and a column of the line played at a step. */
@@ -156,12 +157,12 @@ export class TabStrip {
       const a = this.x({ at: s.from }), b = this.x({ at: s.to });
       if (b < 0 || a > w) return;
       g.fillStyle = i % 2 ? '#35423b' : '#2e3933';
-      g.fillRect(a, 0, b - a, readable ? TOP - 3 : h);
-      g.fillStyle = '#5c6b63'; g.fillRect(a, 0, 1, readable ? TOP - 3 : h);
+      g.fillRect(a, 0, b - a, readable ? BAND : h);
+      g.fillStyle = '#5c6b63'; g.fillRect(a, 0, 1, readable ? BAND : h);
       // The name stays in view while its section scrolls past.
       font(12);
       const left = Math.max(a + 6, readable ? GUTTER + 6 : 6), room = b - left - 4;
-      if (s.name && room > 14) { g.save(); g.beginPath(); g.rect(left, 0, room, TOP); g.clip(); g.fillStyle = '#dfe6e1'; g.fillText(s.name, left, (TOP - 3) / 2 + 1); g.restore(); }
+      if (s.name && room > 14) { g.save(); g.beginPath(); g.rect(left, 0, room, BAND); g.clip(); g.fillStyle = '#dfe6e1'; g.fillText(s.name, left, BAND / 2 + 1); g.restore(); }
     });
     if (wave.loop) { g.fillStyle = 'rgba(224,165,38,.16)'; g.fillRect(wave.x(wave.loop.a), 0, wave.x(wave.loop.b) - wave.x(wave.loop.a), h); }
 
@@ -172,6 +173,10 @@ export class TabStrip {
       g.fillStyle = '#7c8b82';
       for (const at of [...line.bars, line.total]) { const x = this.x({ at }); if (x > -2 && x < w + 2) g.fillRect(Math.round(x) - 7, TOP + ROW / 2, 1, (line.rows - 1) * ROW + 1); }
     }
+    // Bar numbers, as many as there is room for.
+    const near = line.bars.map((at, i) => ({ n: i + 1, x: this.x({ at }) })), pitch = (this.x({ at: line.total }) - this.x({ at: 0 })) / near.length, every = [1, 2, 4, 8, 16, 32].find(k => k * pitch >= 30) ?? 64;
+    font(10, 500); g.fillStyle = '#8fa097';
+    for (const { n, x } of near) if ((n - 1) % every === 0 && x > (readable ? GUTTER : 0) && x < w) g.fillText(String(n), Math.round(x) - (readable ? 5 : -3), BAND + 7);
     const now = line.notes[line.indexAt(map.toTab(pos) + 0.002) - 1]?.at ?? -1;
     if (!readable) {
       for (const n of shown) { g.fillStyle = n.at <= now ? '#6fae90' : '#a9b5ae'; g.fillRect(this.x(n) - 0.75, this.y(n) - 2, 1.5, 4); }
@@ -209,7 +214,7 @@ export class TabStrip {
     if (wave.loop) { g.fillStyle = '#e0a526'; for (const t of [wave.loop.a, wave.loop.b]) g.fillRect(wave.x(t) - 1.5, 0, 3, h); }
     g.fillStyle = '#fff'; g.fillRect(wave.x(pos) - 1, 0, 2, h);
     if (readable && line.names.some(Boolean)) {
-      g.fillStyle = 'rgba(29,36,32,.92)'; g.fillRect(0, TOP - 3, GUTTER, h);
+      g.fillStyle = 'rgba(29,36,32,.92)'; g.fillRect(0, BAND, GUTTER, h);
       font(12); g.textAlign = 'center'; g.fillStyle = '#a9b5ae';
       line.names.forEach((n, r) => g.fillText(n, GUTTER / 2, TOP + ROW * (r + 0.5) + 0.5));
     }

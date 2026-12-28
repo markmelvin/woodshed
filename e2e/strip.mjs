@@ -13,7 +13,7 @@ try {
   await page.fill('#tab-text', TEXT); await page.click('#tab-paste'); await seekTo(0.5); await wait(400);
   check('a text tab shows as a strip first', await page.locator('.strip').isVisible() && !await page.locator('#tab-scroll').isVisible());
   await page.click('#zoom-all'); await wait(200);
-  const strip = await page.locator('.strip').boundingBox(), sx = t => strip.x + strip.width * t / 30, row = r => strip.y + 20 + 21 * (r + 0.5);
+  const strip = await page.locator('.strip').boundingBox(), sx = t => strip.x + strip.width * t / 30, row = r => strip.y + 28 + 21 * (r + 0.5);
   await page.mouse.click(sx(3.75), row(0)); await wait(300);
   check('clicking a note jumps to it', Math.abs(await seconds(page) - 3.75) < 0.06, `${await seconds(page)} s`);
   const drag = async (from, to, r) => { await page.mouse.move(sx(from), row(r)); await page.mouse.down(); await page.mouse.move(sx((from + to) / 2), row(r), { steps: 3 }); await page.mouse.move(sx(to), row(r), { steps: 3 }); await page.mouse.up(); await wait(300); };

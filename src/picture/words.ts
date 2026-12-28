@@ -62,7 +62,10 @@ export async function readWords(picture: Picture, r: Reading & { scale: number }
   for (const [i, s] of r.staves.entries()) {
     progress(i / r.staves.length);
     const top = s.lines[0], next = r.staves[i + 1];
-    titles.push(await line(s, top - s.gap * 3.7, top - s.gap * 1.85, true));
+    // Titles move up to make room for bends and the like, but stay below the words of the staff before.
+    const above = r.staves[i - 1], roof = above ? above.lines.at(-1)! + ((above.stems ? r.foot : 0.6) + 2.2) * above.gap : 0, high: Word[] = [];
+    for (const [a, b] of [[3.7, 1.85], [5.3, 3.6], [6.3, 4.6]]) high.push(...await line(s, Math.max(roof, top - s.gap * a), top - s.gap * b, true));
+    titles.push(high);
     // Below the stems, or closer when the staff has none.
     const y0 = s.lines.at(-1)! + (s.stems ? r.foot + 0.12 : 0.6) * s.gap;
     const found = await line(s, y0, Math.min(y0 + s.gap * 2.1, next ? next.lines[0] - s.gap * 1.8 : Infinity), false);
