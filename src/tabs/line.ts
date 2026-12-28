@@ -9,7 +9,7 @@ export interface Bar { from: number; to: number; at: number; len: number; closed
 interface Staff { start: number; width: number; names: string[]; notes: Mark[]; marks: Mark[]; bars: Bar[]; len: number }
 
 /** `at` = position in bars; `s` = position in lines as played, which is what sync points are saved in. */
-export interface LineNote { at: number; s: number; row: number; rows: number; text: string; /** where it is written: the step of the playing order, and the column */ step: number; col: number }
+export interface LineNote { at: number; s: number; row: number; rows: number; text: string; /** in brackets after the same note: still ringing, not played again */ held?: boolean; /** where it is written: the step of the playing order, and the column */ step: number; col: number }
 export interface LineSection { from: number; to: number; name: string }
 
 /** Most of the dashes before a bar's first note are just layout, so that note counts as landing on the bar line. */
@@ -90,6 +90,8 @@ export class TabLine {
       at += staff.len;
       this.sections.at(-1)!.to = at;
     });
+    const ringing = new Map<number, string>();
+    for (const n of this.notes) { if (n.text.startsWith('(') && ringing.get(n.row) === digits(n.text)) n.held = true; ringing.set(n.row, digits(n.text)); }
     this.marks.sort((a, b) => a.at - b.at);
     this.total = at;
     this.rows = Math.max(...this.staves.map(s => s.names.length));

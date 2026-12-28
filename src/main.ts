@@ -4,7 +4,7 @@ import { FilePlayer } from './engine/file-player';
 import { audioContext, type Player } from './engine/player';
 import { canRecord, MAX_MINUTES, Recorder } from './engine/recorder';
 import { canRetune, YouTubePlayer } from './engine/youtube-player';
-import { formatLyrics, parseLyrics, placeLine, tapLine, type LyricLine } from './lyrics';
+import { formatLyrics, keepBars, parseLyrics, placeLine, tapLine, timeByBars, type LyricLine } from './lyrics';
 import { LyricsLane } from './lyrics-lane';
 import { lyricSearch, parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
 import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
@@ -15,6 +15,8 @@ import { fingerprint, matchRecordings } from './match';
 import { Guide } from './tabs/guide';
 import type { GuideNote, TabView } from './tabs/tabview';
 import { findOnsets, nearest } from './onsets';
+import type { Assembled } from './picture/assemble';
+import type { ReadPage } from './picture/pages';
 import { digits } from './tabs/line';
 import { TabStrip } from './tabs/strip';
 import type { TextTab } from './tabs/text-tab';
@@ -514,12 +516,15 @@ async function activate(p: Part | null): Promise<void> {
 }
 async function removePart(p: Part): Promise<void> {
   if (!song) return;
+  // Lyrics that went by this part stay where they are now.
+  if (p === sungPart()) { song.lyrics = (p.doc.pins.length ? sungLines() : song.lyrics)?.map(({ t, text }) => ({ t, text })); }
   const at = parts.indexOf(p);
   p.guide.reset(); p.view?.destroy(); p.view = null; p.strip.destroy(); p.row.remove(); p.host.remove();
   parts = parts.filter(x => x !== p); song.tabs = song.tabs.filter(t => t !== p.doc);
   undone = [];
   if (!parts.length) { setSyncing(false); setEditing(false); }
   if (active === p) { active = null; await activate(parts[Math.min(Math.max(0, at), parts.length - 1)] ?? null); }
+  renderLyrics();
   save();
 }
 /** Parts written with the same bars belong to one performance, so they share their sync points. */
@@ -581,7 +586,7 @@ async function mount(p: Part): Promise<void> { TextTabKind ??= (await import('./
 let TextTabKind: typeof TextTab | null = null;
 function remount(p: Part): void {
   const { doc } = p, view = new TextTabKind!(p.host, $('tab-scroll'), doc.data as string, doc.repeats, doc.replays);
-  let order = view.order;
+  let order = view.order, drawn = view.line;
   if (!doc.repeats || !doc.replays) {
     // First opening, or saved by a version that did not know about repeats or replays: keep its sync points on their notes.
     doc.pins = movePins(doc.pins, playOrder(new Set(order).size, doc.repeats ?? []), order);
@@ -589,9 +594,10 @@ function remount(p: Part): void {
     doc.replays = view.replays;
   }
   const show = () => {
+    drawn = view.line;
     p.strip.show(view.line);
     const l = view.line, open = openStrings(l.names), end = new Map<number, number>();
-    p.notes = l.notes.toReversed().flatMap(n => {
+    p.notes = l.notes.filter(n => !n.held).reverse().flatMap(n => {
       const until = end.get(n.row) ?? l.total, fret = digits(n.text);
       end.set(n.row, n.at);
       return /^\d+$/.test(fret) ? [{ s: n.at, len: Math.min(0.5, until - n.at), key: (n.rows === l.rows ? open : openStrings(l.names.slice(0, n.rows)))[n.row] + Number(fret), velocity: 95 }] : [];
@@ -600,12 +606,14 @@ function remount(p: Part): void {
   view.onpick = onPick;
   view.onarranged = () => {
     remember();
-    const pins = movePins(doc.pins, order, view.order);
+    const words = wordPins(p, drawn);
+    const pins = movePins(doc.pins, order, view.order), was = order;
     doc.repeats = view.repeats;
     doc.replays = view.replays;
     order = view.order;
     p.strip.cursor = null;
     show();
+    moveWords(p, words, w => movePins(w, was, view.order));
     renderParts(); renderCursor();
     setPins(pins);
   };
@@ -613,7 +621,8 @@ function remount(p: Part): void {
   if (p === active) tab = view;
   show();
 }
-async function useTab(kind: TabDoc['kind'], name: string, data: Uint8Array | string): Promise<void> {
+/** @param words lyrics that go by the bars of this tab */
+async function useTab(kind: TabDoc['kind'], name: string, data: Uint8Array | string, words?: LyricLine[]): Promise<void> {
   if (!song) return;
   const mine = session, doc: TabDoc = { kind, name, data, track: -1, pins: [] };
   try {
@@ -626,8 +635,10 @@ async function useTab(kind: TabDoc['kind'], name: string, data: Uint8Array | str
     const mate = parts.find(x => linked(p, x) && x.doc.pins.length);
     if (mate) { doc.pins = convert(mate.doc.pins, mate, p); doc.shift = mate.doc.shift; }
     zoomToTab ||= !!line && parts.length === 1;
+    if (words) { for (const x of song.tabs) delete x.sung; doc.sung = true; song.lyrics = words; }
     showOriginal(false); setSyncing(false); setEditing(false);
     await activate(p);
+    if (words) renderLyrics();
     save();
     $('align-out').textContent = mate ? `Uses the same timing as ${partName(mate)}, because it has the same bars.` : '';
     // Two or three bars would fit almost anywhere, so leave those for the button.
@@ -706,6 +717,7 @@ function rebuildMap(pins?: TabDoc['pins']): void {
     p.strip.setMap(p.map, own);
   }
   map = active?.map ?? new TimeMap([], 1);
+  if (song?.lyrics?.some(l => l.bar !== undefined)) lane.show(sungLines());
   wave.pins = (pins ?? active?.doc.pins ?? []).map(p => p.t);
 }
 /** Sync points are saved in the tab's units; time runs evenly in musical ones (bars, for a text tab). */
@@ -773,8 +785,21 @@ async function undoTab(): Promise<void> {
 /** Tapping along: which line comes next. */
 let timing = false, nextLine = 0;
 let draggedLines: LyricLine[] | null = null;
+/** The part whose bars the lyrics go by. */
+const sungPart = () => parts.find(p => p.doc.sung && p.view?.line);
+const placedAs = (lines: LyricLine[]) => { const p = sungPart(); return p ? timeByBars(lines, bar => p.map.toAudio(bar)) : lines; };
+const sungLines = () => placedAs(song?.lyrics ?? []);
+/** Keeps lyrics on their bars while bars are added, removed or repeated. */
+function moveWords(p: Part, before: TabDoc['pins'] | null, move: (pins: TabDoc['pins']) => TabDoc['pins']): void {
+  const line = p.view?.line;
+  if (!before || !line || !song?.lyrics) return;
+  const now = new Map(move(before).map(q => [q.t, line.toBars(q.s)]));
+  song.lyrics = song.lyrics.map((l, i) => (now.has(i) ? { ...l, bar: now.get(i)! } : l));
+}
+/** Where lyrics are in a part's own units, numbered through `t`; null when they do not go by it. */
+const wordPins = (p: Part, line = p.view!.line!): TabDoc['pins'] | null => (p === sungPart() ? (song?.lyrics ?? []).flatMap((l, i) => (l.bar === undefined ? [] : [{ t: i, s: line.toLines(l.bar) }])) : null);
 function renderLyrics(): void {
-  const lines = song?.lyrics;
+  const lines = song?.lyrics && sungLines();
   lane.show(lines ?? []);
   $('lyrics').hidden = $('lyrics-bar').hidden = !lines;
   $('lyrics-add').hidden = !!lines;
@@ -783,6 +808,7 @@ function renderLyrics(): void {
   $('lyrics-time').setAttribute('aria-pressed', String(timing));
   $('lyrics-tap').hidden = !timing;
   $('lyrics-state').textContent = timing ? (lines[nextLine] ? `Press L, or the button, as this line starts: “${lines[nextLine].text}”` : 'That was the last line.')
+    : sungPart() && !sungPart()!.doc.pins.length && !untimed ? 'The words go by the tab. Line the tab up with the song and they move with it.'
     : untimed ? `${untimed === lines.length ? 'No lines are' : `${untimed} of ${lines.length} lines are not`} timed yet. Drag lines to where they are sung, or press Time the lines and tap along.` : '';
 }
 function setLyrics(lines: LyricLine[] | undefined): void {
@@ -799,7 +825,7 @@ function openWords(): void {
 function setTiming(on: boolean): void {
   timing = on;
   // Carry on from the first line that has no time, or from here when all of them do.
-  const lines = song?.lyrics ?? [], open = lines.findIndex(l => l.t === null);
+  const lines = sungLines(), open = lines.findIndex(l => l.t === null);
   nextLine = open >= 0 ? open : Math.max(0, lane.starts.findIndex(t => t >= (player?.position() ?? 0) - 0.3));
   renderLyrics();
 }
@@ -811,7 +837,7 @@ function tapWords(): void {
 }
 lane.onpick = t => { if (timing) { nextLine = Math.max(0, lane.starts.indexOf(t)); renderLyrics(); } jump(t); };
 lane.snap = (t, reach) => nearest(onsets, t, reach) ?? t;
-lane.ondrag = (index, t) => { if (song?.lyrics) { draggedLines = placeLine(song.lyrics, index, t); lane.show(draggedLines); } };
+lane.ondrag = (index, t) => { if (song?.lyrics) { const moved = placeLine(sungLines(), index, t)[index]; draggedLines = song.lyrics.map((l, i) => (i === index ? moved : l)); lane.show(placedAs(draggedLines)); } };
 lane.ondrop = commit => { const to = draggedLines; draggedLines = null; if (commit && to) setLyrics(to); else renderLyrics(); };
 click('lyrics-add', openWords);
 click('lyrics-edit', openWords);
@@ -819,7 +845,7 @@ click('lyrics-undo', () => undoTab());
 click('lyrics-time', () => setTiming(!timing));
 click('lyrics-tap', tapWords);
 click('lyrics-remove', () => { if (confirm('Remove the lyrics from this song?')) setLyrics(undefined); });
-click('words-save', () => { setLyrics(parseLyrics($<HTMLTextAreaElement>('words-text').value)); $<HTMLDialogElement>('words').close(); });
+click('words-save', () => { setLyrics(keepBars(song?.lyrics ?? [], parseLyrics($<HTMLTextAreaElement>('words-text').value))); $<HTMLDialogElement>('words').close(); });
 input('words-file').onchange = async () => { const f = input('words-file').files?.[0]; input('words-file').value = ''; if (f) $<HTMLTextAreaElement>('words-text').value = await f.text(); };
 
 // ---------- editing the tab ----------
@@ -869,9 +895,11 @@ function edit(change: (tab: TabText, cell: Cell) => Edited | null, joined = fals
     const done = change(text, { system, row: c.row, col: c.col });
     if (!done) return;
     if (!joined) remember();
+    const words = wordPins(active!);
     Object.assign(doc, { data: done.tab.text, repeats: done.tab.repeats, replays: done.tab.replays, pins: shiftPins(doc.pins, order, system, text.text, done) });
     strip.cursor = { ...c, col: done.col };
     redraw(active!);
+    moveWords(active!, words, w => shiftPins(w, order, system, text.text, done));
     setPins(doc.pins.map(p => ({ ...p, s: settle(p.s) })));
   } catch (e) { fail(e); }
 }
@@ -1069,6 +1097,53 @@ click('rt-open', () => retuneStep('openWindow'));
 click('rt-share', () => retuneStep('capture'));
 input('tab-query').oninput = renderLinks;
 $('tab-inst').onchange = renderLinks;
+// ---------- tab from pictures ----------
+const isPicture = (f: File) => f.type.startsWith('image/');
+let pages: ReadPage[] = [], reading = 0, assembled: Assembled | null = null;
+/** Reads pictures one after another and shows what came out, to be checked before it is used. */
+async function readPictures(files: File[]): Promise<void> {
+  if (!files.length || !song) return;
+  const box = $<HTMLDialogElement>('picture'), out = $('pic-state'), mine = box.open ? reading : ++reading, first = pages.length;
+  notify('');
+  if (!box.open) { $('pic-error').textContent = ''; box.showModal(); }
+  $('pic-error').textContent = ''; $<HTMLButtonElement>('pic-use').disabled = true;
+  try {
+    const { readPage } = await import('./picture/pages');
+    for (const [i, file] of files.entries()) {
+      const which = files.length > 1 ? ` ${i + 1} of ${files.length}` : '';
+      out.textContent = `Reading picture${which}…`;
+      await new Promise(r => setTimeout(r, 30)); // lets that show first
+      const page = await readPage(file, share => { if (mine === reading) out.textContent = `Reading the words in picture${which}… ${Math.round(share * 100)}%`; });
+      if (mine !== reading) { page.picture.close(); return; }
+      pages.push(page);
+    }
+  } catch (e) { if (mine === reading) $('pic-error').textContent = e instanceof Error ? e.message : String(e); }
+  if (mine !== reading) return;
+  if (pages.length > first || !assembled) await showPages(); else out.textContent = summary(assembled);
+  $<HTMLButtonElement>('pic-use').disabled = !assembled?.notes;
+  if (assembled?.notes) $('pic-use').focus();
+}
+const summary = (a: Assembled) => `Found ${a.notes} notes in ${a.bars} bars${a.lyrics.length ? ` and ${a.lyrics.length} lines of lyrics` : ''}${a.repeats ? ', with repeats written out' : ''}.`;
+async function showPages(): Promise<void> {
+  const { combine, drawings, firstBar } = await import('./picture/pages');
+  pages.sort((a, b) => firstBar(a) - firstBar(b));
+  assembled = pages.length ? combine(pages) : null;
+  $('pic-state').textContent = assembled ? summary(assembled) : '';
+  $('pic-check').hidden = $('pic-how').hidden = !pages.length;
+  $('pic-check').replaceChildren(...pages.flatMap(drawings));
+  $('pic-doubts').replaceChildren(...(assembled?.doubts ?? []).map(d => { const li = document.createElement('li'); li.textContent = d; return li; }));
+  $('pic-words').hidden = !assembled?.lyrics.length;
+  input('pic-lyrics').checked = !song?.lyrics;
+  $('pic-lyrics-label').textContent = song?.lyrics ? 'Replace the lyrics with the ones in the picture' : 'Add the lyrics too';
+}
+$('picture').addEventListener('close', () => { reading++; for (const p of pages) p.picture.close(); pages = []; assembled = null; $('pic-check').replaceChildren(); $('pic-doubts').replaceChildren(); $('pic-words').hidden = $('pic-check').hidden = $('pic-how').hidden = true; void import('./picture/pages').then(m => m.done()); });
+click('pic-use', () => {
+  const a = assembled, words = !!a?.lyrics.length && input('pic-lyrics').checked;
+  $<HTMLDialogElement>('picture').close();
+  if (a) void useTab('text', 'From a picture', a.text, words ? a.lyrics : undefined);
+});
+for (const id of ['tab-pics', 'pic-more']) input(id).onchange = () => { const files = [...input(id).files ?? []]; input(id).value = ''; void readPictures(files); };
+
 function usePasted(text: string): void {
   const found = extractTab(text);
   if (found) { notify(''); $<HTMLTextAreaElement>('tab-text').value = ''; void useTab('text', 'Pasted tab', found); }
@@ -1080,11 +1155,17 @@ click('tab-paste', async () => {
   let text: string;
   try { text = await navigator.clipboard.readText(); }
   catch { $('tab-text').focus(); notify('This browser did not let Woodshed read what you copied. Press Ctrl V instead.'); return; }
+  if (!text.trim()) {
+    const items = await navigator.clipboard.read().catch(() => []), found = await Promise.all(items.flatMap(i => { const type = i.types.find(t => t.startsWith('image/')); return type ? [i.getType(type)] : []; }));
+    if (found.length) { void readPictures(found.map(b => new File([b], 'picture', { type: b.type }))); return; }
+  }
   usePasted(text);
 });
 // Ctrl V works anywhere while a tab is wanted.
 addEventListener('paste', e => {
   const text = e.clipboardData?.getData('text/plain') ?? '', el = e.target as HTMLElement;
+  const pictures = [...e.clipboardData?.files ?? []].filter(isPicture), box = document.querySelector('dialog[open]');
+  if (pictures.length && song && (box ? box.id === 'picture' : !$('tab-find').hidden)) { e.preventDefault(); void readPictures(pictures); return; }
   if (!song || $('tab-find').hidden || document.querySelector('dialog[open]') || (el.matches('input,textarea') && !extractTab(text))) return;
   e.preventDefault();
   usePasted(text);
@@ -1155,7 +1236,8 @@ addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
   e.preventDefault();
   dragDepth = 0; document.body.classList.remove('dragging');
-  const file = e.dataTransfer?.files[0];
+  const file = e.dataTransfer?.files[0], pictures = [...e.dataTransfer?.files ?? []].filter(isPicture), box = document.querySelector('dialog[open]');
+  if (pictures.length && (!box || box.id === 'picture')) { if (song) void readPictures(pictures); else notify('Open the song first, then drop pictures of its tab.'); return; }
   if (!file || document.querySelector('dialog[open]')) return;
   if (/\.lrc$/i.test(file.name)) { if (song) void file.text().then(t => setLyrics(parseLyrics(t))); else notify('Open the song first, then drop its lyrics.'); return; }
   if (!/\.(gp\w?|gpx|xml|musicxml|mxl|txt|tab)$/i.test(file.name)) void openAny(file);

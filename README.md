@@ -6,6 +6,7 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 - **Retune** it by up to 12 semitones either way, plus fine tuning in cents.
 - **Loop** a section, save it by name, and let the **speed trainer** raise the tempo every few passes.
 - **Follow a tab** (Guitar Pro, MusicXML or pasted text) synced to the recording at any speed, and optionally hear its notes.
+- **Read tab from pictures**: screenshots become a tab you can edit, with its rhythm and lyrics.
 - **Auto-align** a tab with the recording, and **edit** text tabs where they are wrong.
 - **Stack parts**: guitar, bass and more under one song, all scrolling together.
 - **Lyrics** on the same timeline.
@@ -33,11 +34,13 @@ A `.woodshed` file is a zip, with settings in `song.json`.
 
 Tab sites do not allow other apps to pull tabs from them, so Woodshed opens searches for the song on the main sites and you bring the result back. For a text tab, press Ctrl A and Ctrl C on its page and then *Paste tab* (or Ctrl V) in Woodshed, which picks the tab out of the menus, adverts and comments around it. Tab files can be opened or dropped on the page.
 
+**Pictures** of tab on your screen can be read too. Paste a screenshot (Ctrl V), drop it on the page or choose *Read pictures of a tab*; several at once are put in order by their bar numbers, and bars that appear twice are used once. Woodshed reads the frets, note lengths, bar lines, repeats and endings, tuning, section titles and the words under the staff, then shows each line of the picture with what it read underneath. Anything it was unsure of is orange and listed by bar. Everything happens on your device, and the pictures are not kept. It wants sharp pictures of whole lines, taken with the page at its normal size or larger: photos of paper, handwriting and tab made of typed characters (paste that as text) will not work. Bends, slides and vibrato are picked up when they are clear, hammer-ons and triplets are not.
+
 **Auto-align** listens to the recording and lines the tab up with it. It runs by itself when you bring in a text tab of four bars or more, and from the *Auto-align* button at any time. It copes with an intro, a drifting band, sections the tab leaves out, and a song played up to three semitones away from the tab, which it tells you about. Points it is unsure of are orange. Points you place by hand stay where they are, so when a stretch is wrong, drag one note into place and run it again. If it cannot hear the tab at all it changes nothing. It needs the recording itself, so it does not work with YouTube videos, and it has most trouble when the guitar is buried in the mix or the tab has extra bars.
 
 A **text tab** is unrolled into one straight line under the waveform, on the same time axis, so each note sits below the moment it sounds. Click a note to jump to it. To line it up, **drag a note until it sits under its sound**; it snaps to the nearest attack in the recording (hold Alt to place it freely, Escape to cancel). The first note you place positions the tab, the second sets its tempo, and more follow a band that drifts. Double-click a blue note to release it, and Ctrl Z undoes. *Sync to song* offers two other ways: go to where you hear a note and click that note, or press T on the first beat of each bar as the song plays, which also suits YouTube.
 
-Text tabs carry no real rhythm. Woodshed gives every bar the same length and goes by the spacing inside it; where there are no bar lines it goes by width.
+Text tabs carry no real rhythm (ones read from pictures do, through their spacing). Woodshed gives every bar the same length and goes by the spacing inside it; where there are no bar lines it goes by width.
 
 *Show as text* shows the tab as it is written, including lyrics, and is where repeats are corrected. Repeats such as `x2`, `(2x)`, `play 3 times`, `[Verse] x2` and `|: :|` are found and played through, with the repeated lines marked in amber. A marker after a line repeats only that line, so if it was meant for the whole phrase, change *this line* to *these 2 lines* underneath it. Use *Repeat* under any line to add one that was missed. Repeats of part of a line are not supported.
 
@@ -72,11 +75,15 @@ Parts with the same number of bars are taken to belong together and share their 
 
 ## Lyrics
 
-*Add lyrics* takes plain words, one line for each line sung, or an LRC file, which already has times. Drag a line to where it is sung, or press *Time the lines* and tap L as each one starts. Lines without a time are spread between their neighbours and shown in italics. Click a line to jump to it.
+*Add lyrics* takes plain words, one line for each line sung, or an LRC file, which already has times. Drag a line to where it is sung, or press *Time the lines* and tap L as each one starts. Lines without a time are spread between their neighbours and shown in italics. Click a line to jump to it. Lyrics read from a picture go by the bars they were printed under, so they move along when you line the tab up; a line you place yourself stays put.
 
 ## How auto-align works
 
 [align.ts](src/align.ts) measures how strongly each note starts in each 46 ms of the recording, then searches every start time and tempo for the steadiest path that hits most of the tab's notes, allowing jumps over music the tab leaves out. Bar lines are then moved by up to 90 ms onto the nearest attacks. It was tuned on 13 recordings from [GuitarSet](https://zenodo.org/records/3371780) (CC BY 4.0), with tabs typed from their annotations, and checked on 10 others. On those, 90–98% of notes landed within 120 ms of where they were played, including with added drums, a second guitar, tempo drift, and missing and wrong notes in the tab. Unrelated tabs were all turned down. Those are guitar recordings with a simple backing, not finished band mixes, so expect less there.
+
+## How pictures are read
+
+[read.ts](src/picture/read.ts) looks for evenly spaced long lines, scales the picture so that strings are always the same distance apart, and compares each number with the same number drawn in common fonts. Note lengths come from the stems, beams, flags and dots under the staff and have to add up to the bar; if they do not, the notes are placed by eye and the bar is flagged. Words are read by [Tesseract](https://github.com/naptha/tesseract.js) (Apache 2.0), a 7 MB download the first time. On random made-up tab it had not been tuned on, drawn in eight styles (dark and light, 4 to 7 strings, 11 to 24 pixels between strings), it read 5,353 of 5,369 notes correctly, in the right place and on the right string, and flagged all 16 bars with a mistake. A ninth style with old-fashioned serif figures did badly (82%). Real sites differ from drawings, so look through what it shows you.
 
 ## Development
 

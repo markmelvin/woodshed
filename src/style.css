@@ -81,3 +81,4 @@ dialog li{margin:14px 0}dialog .row{margin-top:16px}#send-choice{font-weight:600
 @media(max-width:1000px){.deck{grid-template-columns:1fr 1fr}}
 @media(max-width:860px){.open{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.coffee .words{display:none}header{flex-wrap:wrap;gap:6px}header>button:not(.brand),header .coffee{padding:4px 8px;font-size:14px}header #title{order:1;flex-basis:100%}.open,.deck,#tab-find{grid-template-columns:minmax(0,1fr)}#video{flex-basis:100%}.zoom span{display:none}.zoom button{min-height:36px}#library{padding-top:28px}.vol{margin-left:0}}
+dialog.wide{max-width:min(1100px,94vw);width:100%;box-sizing:border-box}#pic-check{max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:8px;margin:10px 0}#pic-check canvas{display:block;border-bottom:1px solid var(--line)}#pic-doubts{margin:8px 0;padding-left:20px;color:#8a4a00}#pic-doubts:empty{display:none}#pic-doubts li{margin:4px 0}

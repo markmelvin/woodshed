@@ -63,7 +63,7 @@ export async function unpack(file: Blob): Promise<Bundle> {
     trainer: { from: number(tr.from, 25, 150, 60), to: number(tr.to, 25, 150, 100), step: number(tr.step, 1, 50, 5), every: number(tr.every, 1, 50, 2) },
     tabs, tab: tabs[whole(info.active, MOST_PARTS)] ?? tabs[0] ?? null,
   });
-  const words = list(s.lyrics).slice(0, 3000).map(l => ({ t: typeof l.t === 'number' && Number.isFinite(l.t) ? Math.min(MOST, Math.max(0, l.t)) : null, text: text(l.text, 500) }));
+  const words = list(s.lyrics).slice(0, 3000).map(l => ({ t: typeof l.t === 'number' && Number.isFinite(l.t) ? Math.min(MOST, Math.max(0, l.t)) : null, text: text(l.text, 500), ...(typeof l.bar === 'number' && Number.isFinite(l.bar) ? { bar: number(l.bar, 0, MOST, 0) } : {}) }));
   if (words.length) song.lyrics = words;
   const about = object(info.audio);
   return { song, print: files.fingerprint ?? null, audio: files.audio ? new File([files.audio as Uint8Array<ArrayBuffer>], text(about.name) || 'song.wav', { type: /^(audio|video)\/[\w.+-]+$/.test(text(about.type)) ? text(about.type) : '' }) : null };
@@ -80,7 +80,7 @@ function readTab(t: Loose, files: Record<string, Uint8Array>, file: string): Tab
   const doc: TabDoc = { kind, name: text(t.name) || 'Shared tab', data: kind === 'text' ? strFromU8(files[`${file}.txt`]) : files[`${file}.bin`], track: Math.round(number(t.track, -1, 1000, -1)), pins };
   if (typeof t.part === 'string') doc.part = text(t.part, 60);
   if (typeof t.shift === 'number') doc.shift = Math.round(number(t.shift, -12, 12, 0));
-  for (const flag of ['own', 'heard', 'folded'] as const) if (t[flag] === true) doc[flag] = true;
+  for (const flag of ['own', 'heard', 'folded', 'sung'] as const) if (t[flag] === true) doc[flag] = true;
   if (kind === 'text' && Array.isArray(t.repeats) && Array.isArray(t.replays)) {
     const systems = parseTextTab(doc.data as string).filter(b => b.kind === 'system').length;
     const range = (r: Loose) => ({ from: whole(r.from), to: whole(r.to), times: whole(r.times, 16) });

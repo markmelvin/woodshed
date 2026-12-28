@@ -1,5 +1,5 @@
-/** Song words, one line at a time. `t` is when a line starts, or null until someone says. */
-export interface LyricLine { t: number | null; text: string }
+/** Song words, one line at a time. `t` is when a line starts, or null until someone says. Until then, `bar` can tell where in the tab it is sung. */
+export interface LyricLine { t: number | null; text: string; bar?: number }
 
 /** Reads plain words, or an LRC file, where each line begins with [minutes:seconds]. */
 export function parseLyrics(source: string): LyricLine[] {
@@ -26,6 +26,25 @@ export const formatLyrics = (lines: LyricLine[]): string => lines.map(({ t, text
   const c = Math.round(t * 100);
   return `[${String(Math.floor(c / 6000)).padStart(2, '0')}:${String(Math.floor(c / 100) % 60).padStart(2, '0')}.${String(c % 100).padStart(2, '0')}]${text}`;
 }).join('\n');
+
+/** Lines that only know their bar get its time, as long as that does not put them past a line someone placed. */
+export function timeByBars(lines: LyricLine[], time: (bar: number) => number): LyricLine[] {
+  return lines.map((l, i) => {
+    if (l.t !== null || l.bar === undefined) return l;
+    const t = Math.max(0, time(l.bar)), before = lines.slice(0, i).findLast(x => x.t !== null)?.t ?? -1, after = lines.slice(i + 1).find(x => x.t !== null)?.t ?? Infinity;
+    return t > before && t < after ? { ...l, t } : l;
+  });
+}
+/** Edited words keep the bars of the lines they were. */
+export function keepBars(old: LyricLine[], lines: LyricLine[]): LyricLine[] {
+  let at = 0;
+  return lines.map((l, i) => {
+    const same = old.length === lines.length ? i : old.findIndex((o, k) => k >= at && o.text === l.text);
+    if (same < 0) return l;
+    at = same + 1;
+    return l.t === null && old[same].bar !== undefined ? { ...l, bar: old[same].bar } : l;
+  });
+}
 
 /** A start for every line: the known ones, and a guess at an even pace for those between and around them. */
 export function lineTimes(lines: LyricLine[], duration: number): number[] {
