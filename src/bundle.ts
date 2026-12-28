@@ -6,7 +6,7 @@ import { newSong, type Song, type TabDoc } from './store';
 import { parseTextTab } from './tabs/textparse';
 import type { Pin } from './timeline';
 
-const VERSION = 1, LIMIT = 1024 ** 3;
+const VERSION = 2, MOST_PARTS = 24, LIMIT = 1024 ** 3;
 export const EXTENSION = '.woodshed';
 
 export interface Bundle {
@@ -17,9 +17,12 @@ export interface Bundle {
 }
 
 export async function pack(song: Song, print: Uint8Array | null, audio: Blob | null): Promise<Blob> {
-  const { tab, id: _id, opened: _opened, needs: _needs, ...rest } = song, files: AsyncZippable = {};
-  const info: Record<string, unknown> = { format: 'woodshed', version: VERSION, song: rest };
-  if (tab) { const { data, ...about } = tab; info.tab = about; files[tab.kind === 'text' ? 'tab.txt' : 'tab.bin'] = typeof data === 'string' ? strToU8(data) : data; }
+  const { tab, tabs, id: _id, opened: _opened, needs: _needs, ...rest } = song, files: AsyncZippable = {};
+  const info: Record<string, unknown> = { format: 'woodshed', version: tabs.length > 1 ? VERSION : 1, song: rest };
+  const write = ({ data, ...about }: TabDoc, name: string) => { files[`${name}.${about.kind === 'text' ? 'txt' : 'bin'}`] = typeof data === 'string' ? strToU8(data) : data; return about; };
+  // A single part is written the way the first version did, so that it can still be opened there.
+  if (tabs.length > 1) { info.tabs = tabs.map((t, i) => write(t, `tabs/${i}`)); info.active = tab ? tabs.indexOf(tab) : 0; }
+  else if (tabs.length) info.tab = write(tabs[0], 'tab');
   if (print) files.fingerprint = print;
   if (audio) {
     const name = audio instanceof File && /\.\w{2,5}$/.test(audio.name) ? audio.name : `${song.title}.wav`;
@@ -43,7 +46,7 @@ const whole = (v: unknown, hi = MOST) => Math.round(number(v, 0, hi, 0));
 /** The file came from someone else, so every value is checked rather than trusted. */
 export async function unpack(file: Blob): Promise<Bundle> {
   const files = await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
-    file.arrayBuffer().then(b => unzip(new Uint8Array(b), { filter: f => ['song.json', 'tab.txt', 'tab.bin', 'fingerprint', 'audio'].includes(f.name) && f.originalSize < LIMIT }, (e, data) => (e ? reject(new Error(BAD)) : resolve(data)))).catch(reject);
+    file.arrayBuffer().then(b => unzip(new Uint8Array(b), { filter: f => /^(song\.json|tab\.(txt|bin)|tabs\/\d{1,2}\.(txt|bin)|fingerprint|audio)$/.test(f.name) && f.originalSize < LIMIT }, (e, data) => (e ? reject(new Error(BAD)) : resolve(data)))).catch(reject);
   });
   let info: Loose;
   try { info = object(JSON.parse(strFromU8(files['song.json']))); } catch { throw new Error(BAD); }
@@ -51,19 +54,20 @@ export async function unpack(file: Blob): Promise<Bundle> {
   if (number(info.version, 0, 1e6, 0) > VERSION) throw new Error('That song was saved by a newer Woodshed. Reload this page to update, then try again.');
   const s = object(info.song), kind = s.kind === 'youtube' ? 'youtube' : 'file', videoId = youtubeId(text(s.videoId)) ?? undefined, tr = object(s.trainer);
   if (kind === 'youtube' && !videoId) throw new Error(BAD);
+  const several = list(info.tabs).slice(0, MOST_PARTS), tabs = (several.length ? several.map((t, i) => readTab(t, files, `tabs/${i}`)) : [readTab(object(info.tab), files, 'tab')]).filter(t => t !== null);
   const id = text(s.origin, 60) || crypto.randomUUID();
   const song = newSong({
     id: `shared:${crypto.randomUUID()}`, origin: id, title: text(s.title) || 'Shared song', kind, videoId,
     speed: number(s.speed, 25, 150, 100), semitones: Math.round(number(s.semitones, -12, 12, 0)), cents: number(s.cents, -50, 50, 0), volume: number(s.volume, 0, 1, 0.9),
     loop: loop(s.loop), sections: list(s.sections).flatMap(x => { const l = loop(x); return l ? [{ ...l, name: text(x.name, 80) || 'Section' }] : []; }),
     trainer: { from: number(tr.from, 25, 150, 60), to: number(tr.to, 25, 150, 100), step: number(tr.step, 1, 50, 5), every: number(tr.every, 1, 50, 2) },
-    tab: readTab(object(info.tab), files),
+    tabs, tab: tabs[whole(info.active, MOST_PARTS)] ?? tabs[0] ?? null,
   });
   const about = object(info.audio);
   return { song, print: files.fingerprint ?? null, audio: files.audio ? new File([files.audio as Uint8Array<ArrayBuffer>], text(about.name) || 'song.wav', { type: /^(audio|video)\/[\w.+-]+$/.test(text(about.type)) ? text(about.type) : '' }) : null };
 }
-function readTab(t: Loose, files: Record<string, Uint8Array>): TabDoc | null {
-  const kind = files['tab.txt'] ? 'text' : files['tab.bin'] ? 'score' : null;
+function readTab(t: Loose, files: Record<string, Uint8Array>, file: string): TabDoc | null {
+  const kind = files[`${file}.txt`] ? 'text' : files[`${file}.bin`] ? 'score' : null;
   if (!kind) return null;
   const pins: Pin[] = [];
   for (const p of list(t.pins)) {
@@ -71,7 +75,10 @@ function readTab(t: Loose, files: Record<string, Uint8Array>): TabDoc | null {
     if (p.auto === 'sure' || p.auto === 'unsure') pin.auto = p.auto;
     if (pin.t > (last?.t ?? -Infinity) && pin.s > (last?.s ?? -Infinity)) pins.push(pin);
   }
-  const doc: TabDoc = { kind, name: text(t.name) || 'Shared tab', data: kind === 'text' ? strFromU8(files['tab.txt']) : files['tab.bin'], track: Math.round(number(t.track, -1, 1000, -1)), pins };
+  const doc: TabDoc = { kind, name: text(t.name) || 'Shared tab', data: kind === 'text' ? strFromU8(files[`${file}.txt`]) : files[`${file}.bin`], track: Math.round(number(t.track, -1, 1000, -1)), pins };
+  if (typeof t.part === 'string') doc.part = text(t.part, 60);
+  if (typeof t.shift === 'number') doc.shift = Math.round(number(t.shift, -12, 12, 0));
+  for (const flag of ['own', 'heard', 'folded'] as const) if (t[flag] === true) doc[flag] = true;
   if (kind === 'text' && Array.isArray(t.repeats) && Array.isArray(t.replays)) {
     const systems = parseTextTab(doc.data as string).filter(b => b.kind === 'system').length;
     const range = (r: Loose) => ({ from: whole(r.from), to: whole(r.to), times: whole(r.times, 16) });
@@ -87,5 +94,5 @@ export function retime(song: Song, { k, offset }: Fit): void {
   if (song.loop) song.loop = move(song.loop);
   if (song.loop && song.loop.b - song.loop.a < 0.1) song.loop = null;
   song.sections = song.sections.map(move).filter(l => l.b - l.a >= 0.1);
-  if (song.tab) song.tab.pins = song.tab.pins.map(p => ({ ...p, t: at(p.t) }));
+  for (const tab of song.tabs) tab.pins = tab.pins.map(p => ({ ...p, t: at(p.t) }));
 }

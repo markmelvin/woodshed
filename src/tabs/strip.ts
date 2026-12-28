@@ -11,6 +11,8 @@ export interface Cursor { step: number; row: number; col: number }
 /** The tab as one line under the waveform, on the same time axis. Click a note to use it, drag it to where it sounds. */
 export class TabStrip {
   onpick = (_s: number) => {};
+  /** Any press, before it is acted on. */
+  ontouch = () => {};
   /** A note is being dragged to a time; `near` = how close a sync point must be to count as the same note. */
   ondrag = (_note: LineNote, _t: number, _near: number) => {};
   ondrop = (_commit: boolean) => {};
@@ -32,6 +34,7 @@ export class TabStrip {
   constructor(private readonly canvas: HTMLCanvasElement, private readonly wave: Waveform) {
     this.g = canvas.getContext('2d')!;
     // Registered before the waveform's own gestures, which then handle everything that is not a note.
+    canvas.addEventListener('pointerdown', () => this.ontouch());
     canvas.addEventListener('pointerdown', e => {
       if (this.editing && e.button === 0) {
         const c = this.cellAt(e.offsetX, e.offsetY);
@@ -66,18 +69,20 @@ export class TabStrip {
       if (h.moved) this.end(true); else { this.held = null; this.onpick(h.note.s); }
     });
     canvas.addEventListener('pointercancel', () => { if (this.held) this.end(false); });
-    addEventListener('keydown', e => { if (e.key === 'Escape' && this.held?.moved) this.end(false); });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && this.held?.moved) this.end(false); }, { signal: this.gone.signal });
     canvas.addEventListener('dblclick', e => { if (this.editing) return; const n = this.noteAt(e.offsetX, e.offsetY); if (n && this.pinned(n)) this.onrelease(n, this.near(n)); });
     wave.listen(canvas);
   }
+  private readonly gone = new AbortController();
+  destroy(): void { this.gone.abort(); this.canvas.remove(); }
   private end(commit: boolean): void { this.held = null; this.wave.held = false; this.wave.guide = null; this.canvas.style.cursor = ''; this.ondrop(commit); }
 
   show(line: TabLine | null): void {
     this.line = line;
-    this.canvas.hidden = !line;
     if (line) this.canvas.style.height = `${TOP + line.rows * ROW + BOTTOM}px`;
   }
   setMap(map: TimeMap, pins: Pin[]): void { this.map = map; this.pins = pins; }
+  get width(): number { return this.canvas.clientWidth; }
   /** Seconds that fit on screen with the numbers comfortably apart. */
   readableSpan(at: number): number {
     if (!this.line || !this.map) return 10;

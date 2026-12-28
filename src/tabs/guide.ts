@@ -3,6 +3,13 @@ import type { Player } from '../engine/player';
 import { upcoming, type Loop, type TimeMap } from '../timeline';
 import type { GuideNote } from './tabview';
 
+/** Index of the first note at or after a position. */
+function firstAt(notes: GuideNote[], s: number): number {
+  let lo = 0, hi = notes.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (notes[mid].s < s) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
 /** Plucks the tab's notes in time with the recording, at whatever speed and pitch it is playing. */
 export class Guide {
   enabled = false;
@@ -33,8 +40,8 @@ export class Guide {
     this.played += moved;
     const ahead = 0.25 * speed;
     for (const w of upcoming(pos, ahead, loop)) {
-      for (const n of notes) {
-        const t = map.toAudio(n.s);
+      for (let i = firstAt(notes, map.toTab(w.from) - 0.001); i < notes.length; i++) {
+        const n = notes[i], t = map.toAudio(n.s);
         if (t >= w.to) break;
         if (t < w.from) continue;
         const wait = w.delay + t - w.from;

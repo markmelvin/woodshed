@@ -34,7 +34,7 @@
 <main id="practice" hidden>
   <div id="stage"><div id="video" hidden></div><div class="waves">
     <canvas id="wave" aria-label="Song timeline. Click to jump, drag to loop."></canvas>
-    <canvas id="strip" aria-label="Tab on the song's timeline. Click a note to jump to it, drag it to where it sounds." hidden></canvas>
+    <div id="strips"></div>
     <canvas id="overview" title="The whole song. Click to jump, drag to move the zoomed view." aria-label="Whole song overview"></canvas>
     <div class="zoom"><span id="wave-hint">Click to jump, drag to loop</span><button id="zoom-out" title="Zoom out (Shift Z)" aria-label="Zoom out">−</button><button id="zoom-in" title="Zoom in (Z, or scroll on the waveform)" aria-label="Zoom in">+</button><button id="zoom-loop">Zoom to loop</button><button id="zoom-all">Whole song</button></div>
   </div></div>
@@ -73,18 +73,21 @@
   </div>
 
   <section id="tab-panel">
-    <div class="tab-bar">
-      <h2>Tab</h2>
+    <div class="tab-bar" id="tab-bar" hidden>
+      <input id="part-name" aria-label="Name of this part" title="Name of this part">
       <span id="tab-name"></span>
       <select id="track" aria-label="Instrument" hidden></select>
       <button id="undo" title="Undo the last change to the tab or its sync points (Ctrl Z)" hidden>Undo</button>
       <button id="original" aria-pressed="false" hidden>Show as text</button>
       <button id="align" title="Listen to the recording and line the tab up with it. Sync points you placed yourself stay put." hidden>Auto-align</button>
       <button id="edit" aria-pressed="false" hidden>Edit tab</button>
-      <button id="sync" aria-pressed="false" hidden>Sync to song</button>
-      <label id="guide-wrap" hidden><input id="guide" type="checkbox"> Play tab notes <input id="guide-vol" type="range" min="0" max="1" step="0.01" aria-label="Tab notes volume"></label>
-      <button id="tab-remove" hidden>Remove tab</button>
+      <button id="sync" aria-pressed="false">Sync to song</button>
+      <label id="guide-wrap"><input id="guide" type="checkbox"> Play tab notes <input id="guide-vol" type="range" min="0" max="1" step="0.01" aria-label="Tab notes volume"></label>
+      <button id="tab-remove">Remove tab</button>
+      <button id="part-add" class="primary" title="Add the tab of another instrument under this one">Add part</button>
     </div>
+    <label id="same-wrap" hidden><input id="same" type="checkbox"> Same timing as the other parts with these bars</label>
+    <p class="hint" id="same-note"></p>
     <p id="align-out" role="status"></p>
     <div id="sync-panel" hidden>
       <p id="sync-how"></p>
@@ -109,7 +112,7 @@
       </div>
       <div>
         <h3>2. Bring it in</h3>
-        <button id="tab-paste" class="primary">Paste tab</button>
+        <div class="row"><button id="tab-paste" class="primary">Paste tab</button><button id="add-cancel" hidden>Cancel</button></div>
         <p class="hint">On the tab’s page, press Ctrl A then Ctrl C to copy everything, then press this. Woodshed picks out the tab and leaves the rest.</p>
         <label class="drop small"><input id="tab-file" type="file" accept=".gp,.gpx,.gp3,.gp4,.gp5,.xml,.musicxml,.mxl,.txt,.tab"><strong>Open a tab file</strong><span>Guitar Pro, MusicXML or text. Dropping it on the page works too.</span></label>
         <textarea id="tab-text" rows="5" placeholder="…or type or paste a text tab here&#10;e|-----0-2-|&#10;B|---3-----|" spellcheck="false"></textarea>

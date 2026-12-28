@@ -11,7 +11,7 @@ import { extractTab } from './tabs/extract';
 import { movePins, playOrder } from './tabs/repeats';
 import { fingerprint, matchRecordings } from './match';
 import { Guide } from './tabs/guide';
-import type { TabView } from './tabs/tabview';
+import type { GuideNote, TabView } from './tabs/tabview';
 import { findOnsets, nearest } from './onsets';
 import { digits } from './tabs/line';
 import { TabStrip } from './tabs/strip';
@@ -41,9 +41,16 @@ let lastPos = 0;
 let jumpedAt = 0;
 /** Guards against a slow load finishing after the user has opened something else. */
 let session = 0;
-const guide = new Guide();
 const wave = new Waveform($<HTMLCanvasElement>('wave'), $<HTMLCanvasElement>('overview'));
-const strip = new TabStrip($<HTMLCanvasElement>('strip'), wave);
+/** One instrument's tab. Scores are only drawn while they are the active part, so they have a `view` only then. */
+interface Part { doc: TabDoc; view: TabView | null; map: TimeMap; strip: TabStrip; guide: Guide; notes: GuideNote[]; row: HTMLElement; canvas: HTMLCanvasElement; host: HTMLElement }
+let parts: Part[] = [];
+/** The part that the controls below work on. `tab`, `map` and `strip` are its view, timing and strip. */
+let active: Part | null = null;
+const noStrip = new TabStrip(document.createElement('canvas'), wave);
+let strip = noStrip;
+let guideVolume = 0.5;
+const quiet = () => { for (const p of parts) p.guide.reset(); };
 let onsets: number[] = [];
 
 // ---------- messages and saving ----------
@@ -72,7 +79,7 @@ async function showLibrary(): Promise<void> {
   $('songs').replaceChildren(...songs.map(s => {
     const li = document.createElement('li'), open = button(s.title, () => { void openSaved(s.id); }), small = document.createElement('small');
     open.className = 'name';
-    small.textContent = [s.kind === 'youtube' ? 'YouTube' : s.needs ? 'needs your copy of the audio' : 'file', s.tab ? 'tab' : ''].filter(Boolean).join(', ');
+    small.textContent = [s.kind === 'youtube' ? 'YouTube' : s.needs ? 'needs your copy of the audio' : 'file', s.tabs.length > 1 ? `${s.tabs.length} parts` : s.tab ? 'tab' : ''].filter(Boolean).join(', ');
     open.append(small);
     li.append(open, ...(s.kind === 'file' && !s.needs ? [button('Export audio', () => { void exportAudio(s); })] : []), button('Remove', async () => {
       if (confirm(`Remove “${s.title}” with its loops and tab from this browser?`)) { await deleteSong(s.id); void showLibrary(); }
@@ -82,12 +89,9 @@ async function showLibrary(): Promise<void> {
 }
 
 function closeSong(): void {
-  guide.reset();
-  tab?.destroy(); tab = null;
-  $('tab-host').replaceChildren();
+  dropParts();
   player?.destroy(); player = null;
   song = null; songAudio = null; onsets = [];
-  strip.show(null);
   wave.wave = null; wave.duration = 0; wave.loop = null; wave.pins = [];
   input('trainer').checked = false;
   setSyncing(false); setEditing(false);
@@ -150,7 +154,7 @@ async function attachAudio(s: Song, audio: Blob): Promise<void> {
 }
 /** Moves shared sync points onto this copy of the recording. False when it is the wrong one. */
 function fitToAudio(s: Song, buffer: AudioBuffer): string | false {
-  const print = s.needs?.print, timed = s.tab?.pins.length || s.sections.length || s.loop;
+  const print = s.needs?.print, timed = s.tabs.some(t => t.pins.length) || s.sections.length || s.loop;
   const fit = print && matchRecordings(print, fingerprint(buffer));
   if (print && !fit && !confirm('This does not sound like the recording the song was shared with. Use it anyway?')) return false;
   delete s.needs;
@@ -222,7 +226,7 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
   $<HTMLButtonElement>('play').disabled = true;
   $('play').textContent = 'Loading…';
   showTitle(); renderAll();
-  await openTab(song.tab).catch(fail);
+  await openParts().catch(fail);
   if (mine !== session) return false;
   let message = '';
   try {
@@ -277,7 +281,7 @@ function changed(): void {
     if (!player || !song) return;
     player.setSpeed(song.speed / 100);
     player.setPitch(pitch());
-    guide.reset();
+    quiet();
   }, 90);
 }
 function setSpeed(percent: number): void { if (song) { const step = song.kind === 'youtube' ? 5 : 1; song.speed = clamp(Math.round(percent / step) * step, 25, 150); changed(); } }
@@ -296,13 +300,13 @@ function jump(t: number): void {
   const to = clamp(t, 0, Math.max(0, player.duration - 0.05));
   player.seek(to);
   wave.reveal(to);
-  guide.reset();
+  quiet();
 }
 function togglePlay(): void {
   if (!player) return;
   jumpedAt = performance.now();
   if (player.playing) player.pause(); else player.play();
-  guide.reset();
+  quiet();
 }
 async function changePitch(semitones: number, cents: number): Promise<void> {
   if (!song) return;
@@ -433,97 +437,201 @@ function renderLinks(): void {
     return li;
   }));
 }
-async function openTab(doc: TabDoc | null): Promise<void> {
-  const mine = session;
-  guide.reset();
-  strip.show(null); undone = []; tapNext = null;
-  showOriginal(false);
-  tab?.destroy(); tab = null;
+// ---------- parts ----------
+function dropParts(): void {
+  for (const p of parts) { p.guide.reset(); p.view?.destroy(); p.strip.destroy(); p.row.remove(); }
+  parts = []; active = null; tab = null; strip = noStrip; undone = []; tapNext = null; adding = false;
   $('tab-host').replaceChildren();
-  const show = (on: boolean) => {
-    $('tab-find').hidden = on;
-    for (const id of ['tab-scroll', 'sync', 'tab-remove']) $(id).hidden = !on;
-    $('tab-name').textContent = on ? doc!.name : '';
-  };
-  show(!!doc);
-  $('align-out').textContent = '';
-  $('track').hidden = $('align').hidden = $('guide-wrap').hidden = $('original').hidden = $('undo').hidden = $('tap').hidden = $('edit').hidden = true;
-  setSyncing(false); setEditing(false);
-  if (doc) {
+}
+async function openParts(): Promise<void> {
+  const mine = session, s = song!;
+  dropParts();
+  renderParts();
+  setSyncing(false); setEditing(false); showOriginal(false);
+  let trouble: unknown;
+  for (const doc of [...s.tabs]) {
+    try { const p = await loadPart(doc); if (mine !== session) { p.strip.destroy(); return; } parts.push(p); $('strips').append(p.row); }
+    catch (e) { if (mine !== session) return; trouble = e; s.tabs = s.tabs.filter(t => t !== doc); if (s.tab === doc) s.tab = null; }
+  }
+  await activate(parts.find(p => p.doc === s.tab) ?? parts[0] ?? null);
+  zoomToTab = parts.some(p => p.view?.line);
+  if (trouble) throw trouble;
+}
+/** Puts a part on the timeline, without making it the active one. */
+async function loadPart(doc: TabDoc): Promise<Part> {
+  const row = document.createElement('div'), head = document.createElement('div'), canvas = document.createElement('canvas'), host = document.createElement('div');
+  row.className = 'part'; head.className = 'part-head'; canvas.className = 'strip';
+  canvas.setAttribute('aria-label', 'Tab on the song’s timeline. Click a note to jump to it, drag it to where it sounds.');
+  row.append(head, canvas);
+  const p: Part = { doc, view: null, map: new TimeMap([], 1), strip: new TabStrip(canvas, wave), guide: new Guide(), notes: [], row, canvas, host };
+  p.guide.volume = guideVolume;
+  if (doc.kind === 'text') {
+    const first = !doc.repeats || !doc.replays;
+    await mount(p);
+    if (first) save();
+    doc.pins = doc.pins.map(q => ({ ...q, s: p.view!.line!.toLines(p.view!.line!.toBars(q.s)) }));
+  } else canvas.hidden = true;
+  wire(p);
+  return p;
+}
+function wire(p: Part): void {
+  const st = p.strip;
+  st.ontouch = () => { if (p !== active) void activate(p); };
+  st.onpick = s => { onPick(s); if (syncing() && player) wave.reveal(player.position()); };
+  st.snap = (t, reach) => nearest(onsets, t, reach) ?? t;
+  st.ondrag = (note, t, near) => { dragged = placePin(p.doc.pins, note.s, t, near); rebuildMap(dragged); };
+  st.ondrop = commit => { if (commit && dragged) setPins(dragged, true); else rebuildMap(); dragged = null; };
+  st.onrelease = (note, near) => setPins(p.doc.pins.filter(q => Math.abs(q.s - note.s) > near), true);
+  st.onplace = c => { (document.activeElement as HTMLElement | null)?.blur(); st.cursor = c; typed.digit = ''; renderCursor(); };
+}
+/** Makes a part the one that the controls work on. */
+async function activate(p: Part | null): Promise<void> {
+  const mine = session, old = active;
+  if (old && old !== p) { old.strip.cursor = null; if (old.doc.kind === 'score') { quiet(); old.view?.destroy(); old.view = null; old.host.replaceChildren(); } }
+  active = p; adding = false; tapNext = null; typed.digit = '';
+  strip = p?.strip ?? noStrip; tab = p?.view ?? null;
+  if (song) song.tab = p?.doc ?? null;
+  if (p && p.host.parentNode !== $('tab-host')) $('tab-host').replaceChildren(p.host);
+  if (p?.doc.kind === 'score' && !p.view) {
+    setEditing(false);
     try {
       // The score engine is large, so only load it when a score is opened.
-      const view: TabView = doc.kind === 'score'
-        ? new (await import('./tabs/score-tab')).ScoreTab($('tab-host'), $('tab-scroll'), doc.data as Uint8Array, doc.track)
-        : await openTextTab(doc);
-      if (mine !== session) { view.destroy(); return; }
-      tab = view;
-      view.onpick = onPick;
-      const select = $<HTMLSelectElement>('track');
-      select.replaceChildren(...view.tracks.map(t => new Option(t.name, String(t.index))));
-      select.value = String(view.shown);
-      select.hidden = view.tracks.length < 2;
-      $('guide-wrap').hidden = doc.kind !== 'score';
-      $('original').hidden = $('tap').hidden = $('edit').hidden = !view.line;
-      $('align').hidden = !songAudio;
-      $('tab-scroll').hidden = !!view.line;
-      if (view.line) { strip.show(view.line); zoomToTab = true; }
-    } catch (e) { $('tab-host').replaceChildren(); show(false); if (song && song.tab === doc) song.tab = null; throw e; }
+      $('tab-scroll').hidden = false;
+      const { ScoreTab } = await import('./tabs/score-tab');
+      if (mine !== session || active !== p) return;
+      p.view = tab = new ScoreTab(p.host, $('tab-scroll'), p.doc.data as Uint8Array, p.doc.track);
+      p.notes = p.view.notes;
+      p.view.onpick = onPick;
+    } catch (e) { if (mine === session) await removePart(p); throw e; }
+  }
+  if (p) p.map = mapOf(p, p.doc.pins);
+  rebuildMap(); renderParts(); renderPins(); renderCursor();
+}
+async function removePart(p: Part): Promise<void> {
+  if (!song) return;
+  const at = parts.indexOf(p);
+  p.guide.reset(); p.view?.destroy(); p.view = null; p.strip.destroy(); p.row.remove(); p.host.remove();
+  parts = parts.filter(x => x !== p); song.tabs = song.tabs.filter(t => t !== p.doc);
+  undone = [];
+  if (!parts.length) { setSyncing(false); setEditing(false); }
+  if (active === p) { active = null; await activate(parts[Math.min(Math.max(0, at), parts.length - 1)] ?? null); }
+  save();
+}
+/** Parts written with the same bars belong to one performance, so they share their sync points. */
+const linked = (a: Part, b: Part) => { const x = a.view?.line, y = b.view?.line; return a !== b && !!x && !!y && !a.doc.own && !b.doc.own && sameBars(a, b); };
+const sameBars = (a: Part, b: Part) => { const x = a.view?.line, y = b.view?.line; return !!x && !!y && x.bars.length === y.bars.length && Math.abs(x.total - y.total) < 1e-6; };
+const convert = (pins: TabDoc['pins'], a: Part, b: Part) => pins.map(p => ({ ...p, s: b.view!.line!.toLines(a.view!.line!.toBars(p.s)) }));
+const partName = (p: Part) => p.doc.part || p.doc.name;
+/** "Guitar", then "Guitar 2"… */
+function freshName(base: string): string { const taken = new Set(parts.map(partName)); for (let n = 1; ; n++) { const name = n > 1 ? `${base} ${n}` : base; if (!taken.has(name)) return name; } }
+let adding = false;
+function renderParts(): void {
+  const p = active, line = p?.view?.line, find = adding || !p;
+  $('tab-find').hidden = !find; $('add-cancel').hidden = !adding;
+  $('tab-bar').hidden = !p || adding;
+  if (find) { $('sync-panel').hidden = $('edit-panel').hidden = $('tab-scroll').hidden = true; }
+  for (const x of parts) {
+    x.row.classList.toggle('active', x === p && parts.length > 1);
+    x.canvas.hidden = !x.view?.line || !!x.doc.folded;
+    if (x.view?.line && x.canvas.dataset.line !== String(x.view.line.rows)) x.canvas.dataset.line = String(x.view.line.rows);
+    const head = x.row.firstElementChild as HTMLElement, name = button(partName(x), () => { void activate(x).catch(fail); }, 'Work on this part');
+    name.className = 'part-name';
+    const hear = button('Hear', () => setHeard(x, !x.doc.heard), 'Play this part’s notes along with the song'), fold = button(x.doc.folded ? 'Show' : 'Hide', () => { x.doc.folded = !x.doc.folded; renderParts(); save(); });
+    hear.setAttribute('aria-pressed', String(!!x.doc.heard)); hear.setAttribute('aria-label', `Hear ${partName(x)}`); fold.setAttribute('aria-label', `${fold.textContent} ${partName(x)}`);
+    hear.hidden = !x.view; fold.hidden = !x.view?.line;
+    const note = document.createElement('span'); note.textContent = x.doc.kind === 'score' ? 'score, shown below while it is selected' : '';
+    head.replaceChildren(name, note, hear, fold);
+    head.hidden = parts.length < 2;
   }
   renderHint();
-  $('sync-how').textContent = tab?.line
+  if (!p || find) return;
+  input('part-name').value = partName(p);
+  const count = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+  $('tab-name').textContent = [p.doc.name, ...count(p.doc.repeats?.length ?? 0, 'repeat', 'repeats'), ...count(p.doc.replays?.filter(r => r.times).length ?? 0, 'section replayed', 'sections replayed')].join(' · ');
+  const select = $<HTMLSelectElement>('track'), tracks = tab?.tracks ?? [];
+  select.replaceChildren(...tracks.map(t => new Option(t.name, String(t.index))));
+  select.value = String(tab?.shown ?? 0);
+  select.hidden = tracks.length < 2;
+  for (const id of ['original', 'tap', 'edit']) $(id).hidden = !line;
+  $('align').hidden = !songAudio;
+  input('guide').checked = !!p.doc.heard;
+  $('tab-scroll').hidden = !!line && $('original').getAttribute('aria-pressed') !== 'true';
+  const others = parts.filter(x => x !== p && x.view?.line);
+  $('same-wrap').hidden = !others.some(x => sameBars(p, x));
+  input('same').checked = !p.doc.own;
+  $('same-note').textContent = line && others.length && !others.some(x => sameBars(p, x)) ? `This part has ${line.bars.length} bars and the others do not, so it is synced on its own.` : '';
+  $('sync-how').textContent = line
     ? 'Drag any note until it sits under its sound. The first one places the tab, the second sets its tempo, and more follow a band that drifts. Or go to where you hear a note, then click that note. Or press T on the first beat of each bar while the song plays.'
     : 'Play the song. When you hear a note you can spot in the tab, pause there and click that note. Do it once near the start and once near the end; add more wherever the band drifts.';
-  if (doc && tab?.line) doc.pins = doc.pins.map(p => ({ ...p, s: settle(p.s) }));
-  rebuildMap(); renderPins();
 }
+function setHeard(p: Part, on: boolean): void { p.doc.heard = on; quiet(); renderParts(); save(); }
 function showOriginal(on: boolean): void {
   $('original').setAttribute('aria-pressed', String(on));
   if (!tab?.line) return;
   $('tab-scroll').hidden = !on;
   if (on) (tab as TextTab).show();
 }
-async function openTextTab(doc: TabDoc): Promise<TabView> {
-  const { TextTab } = await import('./tabs/text-tab');
-  mountText = d => mountTextTab(TextTab, d);
-  return mountText(doc);
-}
-let mountText: ((doc: TabDoc) => TextTab) | null = null;
-function mountTextTab(Kind: typeof TextTab, doc: TabDoc): TextTab {
-  const view = new Kind($('tab-host'), $('tab-scroll'), doc.data as string, doc.repeats, doc.replays);
+/** Draws a text part from its text; also used after every change to it. */
+async function mount(p: Part): Promise<void> { TextTabKind ??= (await import('./tabs/text-tab')).TextTab; remount(p); }
+let TextTabKind: typeof TextTab | null = null;
+function remount(p: Part): void {
+  const { doc } = p, view = new TextTabKind!(p.host, $('tab-scroll'), doc.data as string, doc.repeats, doc.replays);
   let order = view.order;
   if (!doc.repeats || !doc.replays) {
     // First opening, or saved by a version that did not know about repeats or replays: keep its sync points on their notes.
     doc.pins = movePins(doc.pins, playOrder(new Set(order).size, doc.repeats ?? []), order);
     doc.repeats = view.repeats;
     doc.replays = view.replays;
-    save();
   }
-  const describe = () => {
-    const count = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
-    $('tab-name').textContent = [doc.name, ...count(view.repeats.length, 'repeat', 'repeats'), ...count(view.replays.filter(r => r.times).length, 'section replayed', 'sections replayed')].join(' · ');
+  const show = () => {
+    p.strip.show(view.line);
+    const l = view.line, open = openStrings(l.names), end = new Map<number, number>();
+    p.notes = l.notes.toReversed().flatMap(n => {
+      const until = end.get(n.row) ?? l.total, fret = digits(n.text);
+      end.set(n.row, n.at);
+      return /^\d+$/.test(fret) ? [{ s: n.at, len: Math.min(0.5, until - n.at), key: (n.rows === l.rows ? open : openStrings(l.names.slice(0, n.rows)))[n.row] + Number(fret), velocity: 95 }] : [];
+    }).reverse();
   };
   view.onpick = onPick;
   view.onarranged = () => {
-    remember(doc);
+    remember();
+    const pins = movePins(doc.pins, order, view.order);
     doc.repeats = view.repeats;
     doc.replays = view.replays;
-    const pins = movePins(doc.pins, order, view.order);
     order = view.order;
-    strip.cursor = null; renderCursor();
-    strip.show(view.line);
-    describe();
+    p.strip.cursor = null;
+    show();
+    renderParts(); renderCursor();
     setPins(pins);
   };
-  describe();
-  return view;
+  p.view = view;
+  if (p === active) tab = view;
+  show();
 }
 async function useTab(kind: TabDoc['kind'], name: string, data: Uint8Array | string): Promise<void> {
   if (!song) return;
-  const doc: TabDoc = { kind, name, data, track: -1, pins: [] };
-  song.tab = doc;
-  try { await openTab(doc); save(); } catch (e) { fail(e); return; }
-  // Two or three bars would fit almost anywhere, so leave those for the button.
-  if (kind === 'text' && songAudio && player && tab?.line && tab.line.bars.length >= 4 && tab.line.notes.length >= 12) void autoAlign();
+  const mine = session, doc: TabDoc = { kind, name, data, track: -1, pins: [] };
+  try {
+    const p = await loadPart(doc);
+    if (mine !== session) { p.strip.destroy(); return; }
+    const line = p.view?.line, bass = line ? line.rows <= 5 : $<HTMLSelectElement>('tab-inst').value === 'bass';
+    doc.part = freshName(bass ? 'Bass' : 'Guitar');
+    song.tabs.push(doc); parts.push(p); undone = [];
+    $('strips').append(p.row);
+    const mate = parts.find(x => linked(p, x) && x.doc.pins.length);
+    if (mate) { doc.pins = convert(mate.doc.pins, mate, p); doc.shift = mate.doc.shift; }
+    zoomToTab ||= !!line && parts.length === 1;
+    showOriginal(false); setSyncing(false); setEditing(false);
+    await activate(p);
+    save();
+    $('align-out').textContent = mate ? `Uses the same timing as ${partName(mate)}, because it has the same bars.` : '';
+    // Two or three bars would fit almost anywhere, so leave those for the button.
+    if (!mate && line && songAudio && player && line.bars.length >= 4 && line.notes.length >= 12) void autoAlign();
+  } catch (e) { fail(e); }
+}
+async function openTabFile(file: File): Promise<void> {
+  if (/\.(txt|tab)$/i.test(file.name)) await useTab('text', file.name, await file.text());
+  else await useTab('score', file.name, new Uint8Array(await file.arrayBuffer()));
 }
 
 // ---------- auto-align ----------
@@ -532,8 +640,8 @@ function alignInput(): AlignInput | null {
   if (!tab) return null;
   const line = tab.line, hand = (song?.tab?.pins ?? []).filter(p => !p.auto);
   if (line) {
-    const open = openStrings(line.names), extra = line.rows;
-    const notes = line.notes.flatMap(n => { const fret = digits(n.text); return /^\d+$/.test(fret) ? [{ at: n.at, key: (n.rows === extra ? open : openStrings(line.names.slice(0, n.rows)))[n.row] + Number(fret) }] : []; });
+    // Every part that shares this timing helps to find it.
+    const notes = [active!, ...parts.filter(p => linked(active!, p))].flatMap(p => p.notes.map(n => ({ at: n.s, key: n.key }))).sort((a, b) => a.at - b.at);
     return { notes, bars: line.bars, total: line.total, fixed: hand.map(p => ({ t: p.t, at: toMusic(p.s) })) };
   }
   // A score knows its own rhythm, so take it two seconds at a time.
@@ -548,6 +656,7 @@ async function autoAlign(): Promise<void> {
   go.disabled = true;
   out.textContent = 'Listening for the tab’s notes…';
   let message = '';
+  const together = parts.filter(p => active && linked(active, p)).length;
   try {
     const found = await inWorker(await decode(audio), input);
     // The tab may have been changed or put away in the meantime.
@@ -557,9 +666,11 @@ async function autoAlign(): Promise<void> {
       const unit = doc.kind === 'text' ? 1 : SCORE_UNIT;
       let pins: TabDoc['pins'] = found.pins.map(p => ({ t: p.t, s: fromMusic(p.at * unit), auto: p.sure ? 'sure' : 'unsure' }));
       for (const p of doc.pins.filter(p => !p.auto)) pins = addPin(pins, p);
-      setPins(pins, true);
+      remember();
+      for (const p of parts) if (p === active || linked(active!, p)) p.doc.shift = found.shift;
+      setPins(pins);
       const unsure = pins.filter(p => p.auto === 'unsure').length, key = Math.abs(found.shift);
-      message = [`Lined up with ${pins.length} sync points.`, unsure ? `It was not sure about the ${unsure} orange ${unsure === 1 ? 'one' : 'ones'}.` : '', 'Drag any note to correct it.',
+      message = [`Lined up${together ? ` ${together + 1} parts` : ''} with ${pins.length} sync points.`, unsure ? `It was not sure about the ${unsure} orange ${unsure === 1 ? 'one' : 'ones'}.` : '', 'Drag any note to correct it.',
         found.shift && s.semitones !== -found.shift ? `The recording is ${key} semitone${key === 1 ? '' : 's'} ${found.shift > 0 ? 'higher' : 'lower'} than the tab, so set Pitch to ${signed(-found.shift)} to play along.` : ''].filter(Boolean).join(' ');
     }
   } catch (e) { fail(e); }
@@ -576,32 +687,41 @@ function inWorker(buffer: AudioBuffer, input: AlignInput): Promise<Alignment | n
     worker.postMessage({ mono, rate: buffer.sampleRate / step, input }, [mono.buffer]);
   });
 }
-async function openTabFile(file: File): Promise<void> {
-  if (/\.(txt|tab)$/i.test(file.name)) await useTab('text', file.name, await file.text());
-  else await useTab('score', file.name, new Uint8Array(await file.arrayBuffer()));
-}
-function rebuildMap(pins?: TabDoc['pins']): void {
-  const all = pins ?? song?.tab?.pins ?? [], timed: TabDoc['pins'] = [];
+function mapOf(p: Part, pins: TabDoc['pins']): TimeMap {
+  const timed: TabDoc['pins'] = [];
   // Points saved in the padding around a bar line can share a musical position; two at once would mean no time passes.
-  for (const p of all) { const s = toMusic(p.s); if (!timed.length || s > timed.at(-1)!.s + 1e-6) timed.push({ t: p.t, s }); }
-  map = new TimeMap(timed, tab?.defaultSlope(player?.duration ?? 0) ?? 1);
-  wave.pins = all.map(p => p.t);
-  strip.setMap(map, all);
+  for (const q of pins) { const s = p.view?.line?.toBars(q.s) ?? q.s; if (!timed.length || s > timed.at(-1)!.s + 1e-6) timed.push({ t: q.t, s }); }
+  return new TimeMap(timed, p.view?.defaultSlope(player?.duration ?? 0) ?? 1);
+}
+/** @param pins the active part's, while they are being dragged */
+function rebuildMap(pins?: TabDoc['pins']): void {
+  for (const p of parts) {
+    const own = pins && p === active ? pins : pins && active && linked(active, p) ? convert(pins, active, p) : p.doc.pins;
+    p.map = mapOf(p, own);
+    p.strip.setMap(p.map, own);
+  }
+  map = active?.map ?? new TimeMap([], 1);
+  wave.pins = (pins ?? active?.doc.pins ?? []).map(p => p.t);
 }
 /** Sync points are saved in the tab's units; time runs evenly in musical ones (bars, for a text tab). */
 const toMusic = (s: number) => tab?.line?.toBars(s) ?? s;
 const fromMusic = (m: number) => tab?.line?.toLines(m) ?? m;
 /** One spelling for each musical moment: a bar line, its padding and the note after them are the same place. */
 const settle = (s: number) => fromMusic(toMusic(s));
-type Moment = Pick<TabDoc, 'data' | 'repeats' | 'replays' | 'pins'>;
+type Saved = Pick<TabDoc, 'data' | 'repeats' | 'replays' | 'pins'>;
+/** Every part as it was, since a change to one can move the others. */
+interface Moment { active: TabDoc; parts: { doc: TabDoc; was: Saved }[] }
 let undone: Moment[] = [];
-const remember = (doc: TabDoc) => { undone = [...undone.slice(-99), { data: doc.data, repeats: doc.repeats, replays: doc.replays, pins: doc.pins }]; };
+function remember(): void {
+  if (active) undone = [...undone.slice(-99), { active: active.doc, parts: parts.map(({ doc }) => ({ doc, was: { data: doc.data, repeats: doc.repeats, replays: doc.replays, pins: doc.pins } })) }];
+}
 let zoomToTab = false;
 function setPins(pins: TabDoc['pins'], undoable = false): void {
-  if (!song?.tab) return;
-  if (undoable) remember(song.tab);
-  song.tab.pins = pins;
-  rebuildMap(); renderPins(); guide.reset(); save();
+  if (!active) return;
+  if (undoable) remember();
+  for (const p of parts) if (linked(active, p)) p.doc.pins = convert(pins, active, p);
+  active.doc.pins = pins;
+  rebuildMap(); renderPins(); quiet(); save();
 }
 function renderPins(): void {
   const pins = song?.tab?.pins ?? [];
@@ -629,13 +749,18 @@ function onPick(s: number): void {
   if (syncing()) setPins(addPin(song.tab.pins, { t: player.position(), s: settle(s) }), true);
   else jump(map.toAudio(toMusic(s)));
 }
-function undoTab(): void {
-  const last = undone.pop(), doc = song?.tab;
-  if (!last || !doc) return;
-  const same = last.data === doc.data && last.repeats === doc.repeats && last.replays === doc.replays;
-  Object.assign(doc, last);
-  if (!same) redraw(doc);
-  setPins(last.pins);
+async function undoTab(): Promise<void> {
+  const last = undone.pop();
+  if (!last) return;
+  for (const p of parts) {
+    const was = last.parts.find(x => x.doc === p.doc)?.was, { doc } = p;
+    if (!was) continue;
+    const same = was.data === doc.data && was.repeats === doc.repeats && was.replays === doc.replays;
+    Object.assign(doc, was);
+    if (!same) redraw(p);
+  }
+  if (active?.doc !== last.active) await activate(parts.find(p => p.doc === last.active) ?? active);
+  rebuildMap(); renderParts(); renderPins(); quiet(); save();
 }
 
 // ---------- editing the tab ----------
@@ -644,7 +769,8 @@ let barCopied: string[] | null = null;
 let typed = { at: 0, digit: '' };
 function setEditing(on: boolean): void {
   if (on) setSyncing(false);
-  strip.editing = on; strip.cursor = null;
+  for (const p of parts) { p.strip.editing = on; p.strip.cursor = null; }
+  noStrip.editing = on && !parts.length;
   $('edit-panel').hidden = !on;
   $('edit').setAttribute('aria-pressed', String(on));
   if (on && player) wave.zoomTo(strip.readableSpan(player.position()));
@@ -653,15 +779,14 @@ function setEditing(on: boolean): void {
 function renderHint(): void {
   $('wave-hint').textContent = editing() ? 'Click a spot in the tab to edit it' : tab?.line ? 'Click to jump, drag to loop. Drag a tab note to where you hear it.' : 'Click to jump, drag to loop';
 }
-/** Shows the tab again after its text changed. */
-function redraw(doc: TabDoc): void {
+/** Shows a part again after its text changed. */
+function redraw(p: Part): void {
   const scroll = $('tab-scroll').scrollTop;
-  tab = mountText!(doc);
+  remount(p);
   $('tab-scroll').scrollTop = scroll;
-  strip.show(tab.line!);
-  const c = strip.cursor;
-  if (c && c.step >= (tab as TextTab).order.length) strip.cursor = null;
-  renderCursor();
+  const c = p.strip.cursor;
+  if (c && c.step >= (p.view as TextTab).order.length) p.strip.cursor = null;
+  renderParts(); renderCursor();
 }
 const noteUnder = () => { const c = strip.cursor; return c && tab?.line?.notes.find(n => n.step === c.step && n.row === c.row && n.col <= c.col && c.col < n.col + digits(n.text).length); };
 function renderCursor(): void {
@@ -684,10 +809,10 @@ function edit(change: (tab: TabText, cell: Cell) => Edited | null, joined = fals
     const order = playOrder(systems(text.text).length, text.repeats, text.replays), system = order[c.step];
     const done = change(text, { system, row: c.row, col: c.col });
     if (!done) return;
-    if (!joined) remember(doc);
+    if (!joined) remember();
     Object.assign(doc, { data: done.tab.text, repeats: done.tab.repeats, replays: done.tab.replays, pins: shiftPins(doc.pins, order, system, text.text, done) });
     strip.cursor = { ...c, col: done.col };
-    redraw(doc);
+    redraw(active!);
     setPins(doc.pins.map(p => ({ ...p, s: settle(p.s) })));
   } catch (e) { fail(e); }
 }
@@ -734,11 +859,6 @@ function editKey(e: KeyboardEvent): boolean {
 }
 
 let dragged: TabDoc['pins'] | null = null;
-strip.onpick = s => { onPick(s); if (syncing() && player) wave.reveal(player.position()); };
-strip.snap = (t, reach) => nearest(onsets, t, reach) ?? t;
-strip.ondrag = (note, t, near) => { if (song?.tab) { dragged = placePin(song.tab.pins, note.s, t, near); rebuildMap(dragged); } };
-strip.ondrop = commit => { if (commit && dragged) setPins(dragged, true); else rebuildMap(); dragged = null; };
-strip.onrelease = (note, near) => { if (song?.tab) setPins(song.tab.pins.filter(p => Math.abs(p.s - note.s) > near), true); };
 
 /** Tapping along pins one bar after another, starting from the bar the tab thinks is playing. */
 let tapNext: number | null = null;
@@ -768,7 +888,7 @@ setInterval(() => {
     }
   }
   lastPos = pos;
-  if (tab) guide.tick(player, tab.notes, map, song.loop, pitch());
+  for (const p of parts) { p.guide.enabled = !!p.doc.heard && !!p.view; p.guide.tick(player, p.notes, p.map, song.loop, pitch() + (p.doc.shift ?? 0)); }
 }, 25);
 function frame(): void {
   requestAnimationFrame(frame);
@@ -777,9 +897,9 @@ function frame(): void {
   if (player.duration !== wave.duration) { wave.setDuration(player.duration); rebuildMap(); }
   if (player.ad !== undefined) renderTransport();
   $('clock').textContent = formatTime(pos);
-  if (zoomToTab && wave.duration && $('strip').clientWidth) { zoomToTab = false; wave.zoomTo(strip.readableSpan(pos)); }
+  if (zoomToTab && wave.duration && strip.width) { zoomToTab = false; wave.zoomTo(strip.readableSpan(pos)); }
   wave.draw(pos, player.playing);
-  strip.draw(pos);
+  for (const p of parts) if (!p.canvas.hidden) p.strip.draw(pos);
   tab?.setPosition(fromMusic(map.toTab(pos)), player.playing, map.slopeAt(pos) * player.speed);
 }
 requestAnimationFrame(frame);
@@ -909,8 +1029,19 @@ addEventListener('paste', e => {
   e.preventDefault();
   usePasted(text);
 });
-click('tab-remove', async () => { if (song?.tab && confirm('Remove this tab and its sync points?')) { song.tab = null; await openTab(null); save(); } });
-$('track').onchange = () => { if (tab && song?.tab) { song.tab.track = Number($<HTMLSelectElement>('track').value); tab.showTrack(song.tab.track); guide.reset(); save(); } };
+click('tab-remove', async () => { if (active && confirm(parts.length > 1 ? `Remove ${partName(active)} and its sync points?` : 'Remove this tab and its sync points?')) { $('align-out').textContent = ''; await removePart(active); } });
+click('part-add', () => { adding = true; setSyncing(false); setEditing(false); renderParts(); $('align-out').textContent = ''; });
+click('add-cancel', () => { adding = false; renderParts(); });
+input('part-name').onchange = () => { if (active) { active.doc.part = input('part-name').value.trim() || undefined; renderParts(); save(); } };
+input('same').onchange = () => {
+  if (!active) return;
+  remember();
+  active.doc.own = !input('same').checked;
+  const mate = parts.find(p => linked(active!, p) && p.doc.pins.length);
+  setPins(mate ? convert(mate.doc.pins, mate, active) : active.doc.pins);
+  renderParts();
+};
+$('track').onchange = () => { if (tab && song?.tab) { song.tab.track = Number($<HTMLSelectElement>('track').value); tab.showTrack(song.tab.track); active!.notes = tab.notes; quiet(); save(); } };
 click('sync', () => setSyncing(!syncing()));
 click('pin-start', () => onPick(0));
 click('nudge-back', () => nudge(-0.05));
@@ -919,7 +1050,6 @@ click('pins-clear', () => setPins([], true));
 click('undo', undoTab);
 click('align', autoAlign);
 click('edit', () => setEditing(!editing()));
-strip.onplace = c => { (document.activeElement as HTMLElement | null)?.blur(); strip.cursor = c; typed.digit = ''; renderCursor(); };
 input('edit-fret').onchange = () => { const v = input('edit-fret').value.trim().toLowerCase(); if (/^([0-2]?\d|3[0-6]|x)$/.test(v)) edit((t, cell) => setFret(t, cell, v === 'x' ? v : String(Number(v)))); else if (!v) edit(removeNote); renderCursor(); };
 click('note-delete', () => edit(removeNote));
 click('note-up', () => shiftString(-1));
@@ -936,9 +1066,9 @@ click('bar-delete', () => edit((t, cell) => deleteBar(t, cell.system, cell.col))
 click('edit-play', () => { const c = strip.cursor; if (c && tab?.line && player) { jump(map.toAudio(tab.line.position(c.step, c.col))); if (!player.playing) togglePlay(); } });
 click('tap', tapBar);
 click('original', () => showOriginal($('original').getAttribute('aria-pressed') !== 'true'));
-input('guide').onchange = () => { guide.enabled = input('guide').checked; guide.reset(); };
-input('guide-vol').value = String(guide.volume);
-input('guide-vol').oninput = () => { guide.volume = Number(input('guide-vol').value); };
+input('guide').onchange = () => { if (active) setHeard(active, input('guide').checked); };
+input('guide-vol').value = String(guideVolume);
+input('guide-vol').oninput = () => { guideVolume = Number(input('guide-vol').value); for (const p of parts) p.guide.volume = guideVolume; };
 
 addEventListener('keydown', e => {
   const el = e.target as HTMLElement;

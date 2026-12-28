@@ -40,7 +40,7 @@ try {
   check('the wrong recording is noticed', asked.includes('does not sound like') && (await b.textContent('#songs')).includes('needs your copy'), asked);
   await b.click('#songs .name'); await b.setInputFiles('#need-file', wav('Their copy.wav', tune(33, 2.5))); await ready(b);
   const moved = await chips(b), sent = await chips(a);
-  check('their own copy is lined up', /0:08\.[45]/.test(moved) && await b.textContent('#speed-out') === '70%' && await b.locator('#strip').isVisible(), `${sent} became ${moved}`);
+  check('their own copy is lined up', /0:08\.[45]/.test(moved) && await b.textContent('#speed-out') === '70%' && await b.locator('.strip').isVisible(), `${sent} became ${moved}`);
   check('and it says so', (await b.textContent('#notice')).includes('matches'));
   // An update from the sender reuses the audio already here.
   await b.click('#home'); await b.setInputFiles('#file', bare); await b.waitForSelector('#clash[open]'); await b.click('#clash button[value=update]'); await ready(b);

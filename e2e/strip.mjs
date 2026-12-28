@@ -11,9 +11,9 @@ try {
   await openSong(page);
   // The strip: one bar per line, so in 30 s each lasts 15 s and the riff's notes start at 0, 3.75, 7.5 and 11.25 s.
   await page.fill('#tab-text', TEXT); await page.click('#tab-paste'); await seekTo(0.5); await wait(400);
-  check('a text tab shows as a strip first', await page.locator('#strip').isVisible() && !await page.locator('#tab-scroll').isVisible());
+  check('a text tab shows as a strip first', await page.locator('.strip').isVisible() && !await page.locator('#tab-scroll').isVisible());
   await page.click('#zoom-all'); await wait(200);
-  const strip = await page.locator('#strip').boundingBox(), sx = t => strip.x + strip.width * t / 30, row = r => strip.y + 20 + 21 * (r + 0.5);
+  const strip = await page.locator('.strip').boundingBox(), sx = t => strip.x + strip.width * t / 30, row = r => strip.y + 20 + 21 * (r + 0.5);
   await page.mouse.click(sx(3.75), row(0)); await wait(300);
   check('clicking a note jumps to it', Math.abs(await seconds(page) - 3.75) < 0.06, `${await seconds(page)} s`);
   const drag = async (from, to, r) => { await page.mouse.move(sx(from), row(r)); await page.mouse.down(); await page.mouse.move(sx((from + to) / 2), row(r), { steps: 3 }); await page.mouse.move(sx(to), row(r), { steps: 3 }); await page.mouse.up(); await wait(300); };
@@ -37,7 +37,7 @@ try {
   check('tapping pins one bar after another, replacing the old start', taps.length === 2 && Math.abs(taps[1] - taps[0] - 2) < 0.25, taps.join(' '));
   await page.click('#sync');
   await page.click('#zoom-in'); await page.click('#zoom-in'); await seekTo(12); await page.keyboard.press('Space'); await wait(1500);
-  const still = () => page.evaluate(() => { const c = document.getElementById('strip'), d = c.getContext('2d').getImageData(0, 6, c.width, 1).data; let best = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) best = i / 4; return best / c.width; });
+  const still = () => page.evaluate(() => { const c = document.querySelector('.strip'), d = c.getContext('2d').getImageData(0, 6, c.width, 1).data; let best = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) best = i / 4; return best / c.width; });
   const heads = [await still(), (await wait(700), await still()), (await wait(700), await still())]; await shot(page, 'strip-play'); await page.keyboard.press('Space');
   check('the song scrolls past a fixed playhead', heads.every(h => Math.abs(h - 0.3) < 0.03), heads.map(h => h.toFixed(3)).join(' '));
   check('no page errors', !errors.length, errors.join(' | '));

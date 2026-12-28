@@ -40,8 +40,15 @@ describe('song files', () => {
     expect(id).not.toBe('x'); expect(opened).toBeGreaterThan(0);
     expect([out.audio!.name, out.audio!.type, [...new Uint8Array(await out.audio!.arrayBuffer())], [...out.print!]]).toEqual(['take.mp3', 'audio/mpeg', [1, 2, 3, 4], [5, 6]]);
     const bare = await unpack(await pack(song(), new Uint8Array([5]), null)); expect(bare.audio).toBeNull();
-    const score = song(); score.tab = { kind: 'score', name: 'a.gp', data: new Uint8Array([9, 8]), track: 2, pins: [] };
+    const score = song(); score.tab = { kind: 'score', name: 'a.gp', data: new Uint8Array([9, 8]), track: 2, pins: [] }; score.tabs = [score.tab];
     expect((await unpack(await pack(score, null, null))).song.tab).toEqual(score.tab);
+  });
+  it('carry several parts and which one was open', async () => {
+    const s = song(), bass = { ...s.tab!, part: 'Bass', heard: true, own: true, shift: -1, data: Array(4).fill('G|--0--2--3--5--|').join('\n') };
+    s.tabs = [{ ...s.tab!, part: 'Guitar' }, { kind: 'score', name: 'b.gp', data: new Uint8Array([1, 2]), track: 1, pins: [] }, bass]; s.tab = bass;
+    const out = (await unpack(await pack(s, null, null))).song;
+    expect(out.tabs).toEqual(s.tabs); expect(out.tab).toBe(out.tabs[2]);
+    retime(out, { k: 1, offset: 2 }); expect(out.tabs[0].pins[0].t).toBe(3); expect(out.tab!.pins[0].t).toBe(3);
   });
   it('refuse nonsense and tame bad values', async () => {
     await expect(unpack(new Blob(['hello']))).rejects.toThrow('not a Woodshed');
