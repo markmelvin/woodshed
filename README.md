@@ -33,9 +33,11 @@ A **text tab** is unrolled into one straight line under the waveform, on the sam
 
 Text tabs carry no real rhythm. Woodshed gives every bar the same length and goes by the spacing inside it; where there are no bar lines it goes by width.
 
-*Original text* shows the tab as it was written, including lyrics, and is where repeats are corrected. Repeats such as `x2`, `(2x)`, `play 3 times`, `[Verse] x2` and `|: :|` are found and played through, with the repeated lines marked in amber. A marker after a line repeats only that line, so if it was meant for the whole phrase, change *this line* to *these 2 lines* underneath it. Use *Repeat* under any line to add one that was missed. Repeats of part of a line are not supported.
+*Show as text* shows the tab as it is written, including lyrics, and is where repeats are corrected. Repeats such as `x2`, `(2x)`, `play 3 times`, `[Verse] x2` and `|: :|` are found and played through, with the repeated lines marked in amber. A marker after a line repeats only that line, so if it was meant for the whole phrase, change *this line* to *these 2 lines* underneath it. Use *Repeat* under any line to add one that was missed. Repeats of part of a line are not supported.
 
 A title with no notes under it, such as a later `[Chorus]`, plays the earlier section of that name. `[Verse 2]` falls back to the last verse that has notes. Set it to *skip* if that is wrong.
+
+**Edit tab** changes a text tab. Click any spot in the strip and type a fret number (or `x`); a new note falls in line with one above or below it if there is one close by. The arrow keys move around, Delete removes a note, Alt ↑ ↓ moves it to another string, and `h` `p` `b` `/` `\` `~` add or remove technique marks. Bars can be copied, pasted over others, added and deleted. The change is made in the text itself, sync points stay on their notes, and Ctrl Z undoes. A line that is played several times changes everywhere, unless you tick *Change only this one*; the repeat is then written out as far as needed. Guitar Pro and MusicXML files cannot be edited.
 
 **Guitar Pro and MusicXML** files are shown as a score below the controls. Press *Sync to song*, pause on a note you recognise and click it in the score.
 
@@ -51,7 +53,7 @@ A title with no notes under it, such as a later `[Chorus]`, plays the earlier se
 | Z / Shift Z | Zoom the waveform in / out |
 | − = | Slower / faster by 5% |
 | T | While syncing a text tab: this is the next bar |
-| Ctrl Z | Undo the last sync change |
+| Ctrl Z | Undo the last change to the tab or its sync points |
 
 On the waveform: click to jump, drag to loop, drag a loop edge to adjust it, scroll to zoom. The strip below always shows the whole song: click it to jump, drag it to move the zoomed view. Bright is average loudness, dim is peaks. YouTube videos have no waveform, because a page cannot read their audio.
 

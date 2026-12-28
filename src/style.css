@@ -58,7 +58,8 @@ h2{font-size:18px;margin:0}h3{font-size:15px;margin:0 0 8px}
 #tab-panel{padding:14px 16px 24px}
 .tab-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
 #tab-name{color:var(--muted);flex:1;overflow-wrap:anywhere}#guide-wrap{display:flex;gap:6px;align-items:center}#guide-vol{width:80px}
-#sync-panel{background:#fbe9c0;border-radius:8px;padding:10px 14px;margin-bottom:10px}#sync-panel p{margin:0 0 8px;max-width:80ch}
+#sync-panel,#edit-panel{background:#fbe9c0;border-radius:8px;padding:10px 14px;margin-bottom:10px}#sync-panel p,#edit-panel p{margin:0 0 8px;max-width:80ch}
+#edit-panel>.row{gap:8px 18px}.group{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}#edit-fret{width:3.4em;text-align:center}#marks button{min-width:36px;font-weight:600}#edit-once-wrap{display:block;margin-top:10px}
 #pins:not(:empty){margin-top:8px}
 #tab-find{display:grid;grid-template-columns:1fr 1fr;gap:28px;max-width:960px}#tab-find>div:last-child{display:grid;gap:8px;align-content:start}
 #tab-links{list-style:none;padding:0;margin:10px 0}#tab-links li{border-top:1px solid var(--line);padding:8px 0}#tab-links a{color:var(--green);font-weight:600}#tab-links span{color:var(--muted)}

@@ -5,11 +5,13 @@ import { canRecord, MAX_MINUTES, Recorder } from './engine/recorder';
 import { canRetune, YouTubePlayer } from './engine/youtube-player';
 import { parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
 import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
+import { addBar, copyBar, deleteBar, isolate, moveNote, pasteBar, removeNote, setFret, shiftPins, systems, toggleMark, type Cell, type Edited, type TabText } from './tabs/edit';
 import { movePins, playOrder } from './tabs/repeats';
 import { fingerprint, matchRecordings } from './match';
 import { Guide } from './tabs/guide';
 import type { TabView } from './tabs/tabview';
 import { findOnsets, nearest } from './onsets';
+import { digits } from './tabs/line';
 import { TabStrip } from './tabs/strip';
 import type { TextTab } from './tabs/text-tab';
 import { addPin, formatTime, placePin, TimeMap, trainerSpeed, type Loop } from './timeline';
@@ -21,7 +23,7 @@ const input = (id: string) => $<HTMLInputElement>(id);
 const click = (id: string, fn: () => unknown) => $(id).addEventListener('click', () => { void fn(); });
 function button(label: string, onclick: () => void, title = ''): HTMLButtonElement {
   const b = document.createElement('button');
-  b.textContent = label; b.title = title; b.onclick = onclick;
+  b.type = 'button'; b.textContent = label; b.title = title; b.onclick = onclick;
   return b;
 }
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -86,7 +88,7 @@ function closeSong(): void {
   strip.show(null);
   wave.wave = null; wave.duration = 0; wave.loop = null; wave.pins = [];
   input('trainer').checked = false;
-  setSyncing(false);
+  setSyncing(false); setEditing(false);
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -442,8 +444,8 @@ async function openTab(doc: TabDoc | null): Promise<void> {
     $('tab-name').textContent = on ? doc!.name : '';
   };
   show(!!doc);
-  $('track').hidden = $('guide-wrap').hidden = $('original').hidden = $('undo').hidden = $('tap').hidden = true;
-  setSyncing(false);
+  $('track').hidden = $('guide-wrap').hidden = $('original').hidden = $('undo').hidden = $('tap').hidden = $('edit').hidden = true;
+  setSyncing(false); setEditing(false);
   if (doc) {
     try {
       // The score engine is large, so only load it when a score is opened.
@@ -458,12 +460,12 @@ async function openTab(doc: TabDoc | null): Promise<void> {
       select.value = String(view.shown);
       select.hidden = view.tracks.length < 2;
       $('guide-wrap').hidden = doc.kind !== 'score';
-      $('original').hidden = $('tap').hidden = !view.line;
+      $('original').hidden = $('tap').hidden = $('edit').hidden = !view.line;
       $('tab-scroll').hidden = !!view.line;
       if (view.line) { strip.show(view.line); zoomToTab = true; }
     } catch (e) { $('tab-host').replaceChildren(); show(false); if (song && song.tab === doc) song.tab = null; throw e; }
   }
-  $('wave-hint').textContent = tab?.line ? 'Click to jump, drag to loop. Drag a tab note to where you hear it.' : 'Click to jump, drag to loop';
+  renderHint();
   $('sync-how').textContent = tab?.line
     ? 'Drag any note until it sits under its sound. The first one places the tab, the second sets its tempo, and more follow a band that drifts. Or go to where you hear a note, then click that note. Or press T on the first beat of each bar while the song plays.'
     : 'Play the song. When you hear a note you can spot in the tab, pause there and click that note. Do it once near the start and once near the end; add more wherever the band drifts.';
@@ -478,7 +480,12 @@ function showOriginal(on: boolean): void {
 }
 async function openTextTab(doc: TabDoc): Promise<TabView> {
   const { TextTab } = await import('./tabs/text-tab');
-  const view = new TextTab($('tab-host'), $('tab-scroll'), doc.data as string, doc.repeats, doc.replays);
+  mountText = d => mountTextTab(TextTab, d);
+  return mountText(doc);
+}
+let mountText: ((doc: TabDoc) => TextTab) | null = null;
+function mountTextTab(Kind: typeof TextTab, doc: TabDoc): TextTab {
+  const view = new Kind($('tab-host'), $('tab-scroll'), doc.data as string, doc.repeats, doc.replays);
   let order = view.order;
   if (!doc.repeats || !doc.replays) {
     // First opening, or saved by a version that did not know about repeats or replays: keep its sync points on their notes.
@@ -491,12 +498,14 @@ async function openTextTab(doc: TabDoc): Promise<TabView> {
     const count = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
     $('tab-name').textContent = [doc.name, ...count(view.repeats.length, 'repeat', 'repeats'), ...count(view.replays.filter(r => r.times).length, 'section replayed', 'sections replayed')].join(' · ');
   };
+  view.onpick = onPick;
   view.onarranged = () => {
+    remember(doc);
     doc.repeats = view.repeats;
     doc.replays = view.replays;
     const pins = movePins(doc.pins, order, view.order);
     order = view.order;
-    undone = [];
+    strip.cursor = null; renderCursor();
     strip.show(view.line);
     describe();
     setPins(pins);
@@ -527,11 +536,13 @@ const toMusic = (s: number) => tab?.line?.toBars(s) ?? s;
 const fromMusic = (m: number) => tab?.line?.toLines(m) ?? m;
 /** One spelling for each musical moment: a bar line, its padding and the note after them are the same place. */
 const settle = (s: number) => fromMusic(toMusic(s));
-let undone: TabDoc['pins'][] = [];
+type Moment = Pick<TabDoc, 'data' | 'repeats' | 'replays' | 'pins'>;
+let undone: Moment[] = [];
+const remember = (doc: TabDoc) => { undone = [...undone.slice(-99), { data: doc.data, repeats: doc.repeats, replays: doc.replays, pins: doc.pins }]; };
 let zoomToTab = false;
 function setPins(pins: TabDoc['pins'], undoable = false): void {
   if (!song?.tab) return;
-  if (undoable) undone = [...undone.slice(-49), song.tab.pins];
+  if (undoable) remember(song.tab);
   song.tab.pins = pins;
   rebuildMap(); renderPins(); guide.reset(); save();
 }
@@ -548,6 +559,7 @@ function renderPins(): void {
   }));
 }
 function setSyncing(on: boolean): void {
+  if (on) setEditing(false);
   $('sync-panel').hidden = !on;
   $('sync').setAttribute('aria-pressed', String(on));
   document.body.classList.toggle('syncing', on);
@@ -556,10 +568,113 @@ function setSyncing(on: boolean): void {
 const syncing = () => !$('sync-panel').hidden;
 function onPick(s: number): void {
   if (!player || !song?.tab) return;
+  if (editing()) return;
   if (syncing()) setPins(addPin(song.tab.pins, { t: player.position(), s: settle(s) }), true);
   else jump(map.toAudio(toMusic(s)));
 }
-function undoSync(): void { const last = undone.pop(); if (last) setPins(last); }
+function undoTab(): void {
+  const last = undone.pop(), doc = song?.tab;
+  if (!last || !doc) return;
+  const same = last.data === doc.data && last.repeats === doc.repeats && last.replays === doc.replays;
+  Object.assign(doc, last);
+  if (!same) redraw(doc);
+  setPins(last.pins);
+}
+
+// ---------- editing the tab ----------
+const editing = () => strip.editing;
+let barCopied: string[] | null = null;
+let typed = { at: 0, digit: '' };
+function setEditing(on: boolean): void {
+  if (on) setSyncing(false);
+  strip.editing = on; strip.cursor = null;
+  $('edit-panel').hidden = !on;
+  $('edit').setAttribute('aria-pressed', String(on));
+  if (on && player) wave.zoomTo(strip.readableSpan(player.position()));
+  renderCursor(); renderHint();
+}
+function renderHint(): void {
+  $('wave-hint').textContent = editing() ? 'Click a spot in the tab to edit it' : tab?.line ? 'Click to jump, drag to loop. Drag a tab note to where you hear it.' : 'Click to jump, drag to loop';
+}
+/** Shows the tab again after its text changed. */
+function redraw(doc: TabDoc): void {
+  const scroll = $('tab-scroll').scrollTop;
+  tab = mountText!(doc);
+  $('tab-scroll').scrollTop = scroll;
+  strip.show(tab.line!);
+  const c = strip.cursor;
+  if (c && c.step >= (tab as TextTab).order.length) strip.cursor = null;
+  renderCursor();
+}
+const noteUnder = () => { const c = strip.cursor; return c && tab?.line?.notes.find(n => n.step === c.step && n.row === c.row && n.col <= c.col && c.col < n.col + digits(n.text).length); };
+function renderCursor(): void {
+  const c = strip.cursor, line = tab?.line, note = noteUnder(), passes = c && line ? line.passes(c.step) : 0;
+  for (const el of $('edit-panel').querySelectorAll<HTMLButtonElement | HTMLInputElement>('.needs-cell')) el.disabled = !c;
+  for (const el of $('edit-panel').querySelectorAll<HTMLButtonElement>('.needs-note')) el.disabled = !note;
+  $<HTMLButtonElement>('bar-paste').disabled = !c || !barCopied;
+  if (document.activeElement !== $('edit-fret') || !typed.digit) input('edit-fret').value = note ? digits(note.text) : '';
+  $('edit-once-wrap').hidden = passes < 2;
+  $('edit-once-label').textContent = `This line is played ${passes} times. Change only this one`;
+}
+/** Makes a change at the cursor. @param joined continues the change before it, so one undo takes back both */
+function edit(change: (tab: TabText, cell: Cell) => Edited | null, joined = false): void {
+  const c = strip.cursor, doc = song?.tab;
+  if (!c || !doc || !tab?.line) return;
+  notify('');
+  try {
+    let text: TabText = { text: doc.data as string, repeats: doc.repeats!, replays: doc.replays! };
+    if (input('edit-once').checked) text = isolate(text, c.step);
+    const order = playOrder(systems(text.text).length, text.repeats, text.replays), system = order[c.step];
+    const done = change(text, { system, row: c.row, col: c.col });
+    if (!done) return;
+    if (!joined) remember(doc);
+    Object.assign(doc, { data: done.tab.text, repeats: done.tab.repeats, replays: done.tab.replays, pins: shiftPins(doc.pins, order, system, text.text, done) });
+    strip.cursor = { ...c, col: done.col };
+    redraw(doc);
+    setPins(doc.pins.map(p => ({ ...p, s: settle(p.s) })));
+  } catch (e) { fail(e); }
+}
+/** Two digits typed quickly are one fret. */
+function typeFret(key: string): void {
+  const now = performance.now(), both = typed.digit + key, joined = /^[1-3]\d$/.test(both) && now - typed.at < 1200;
+  edit((t, cell) => setFret(t, cell, joined ? both : key), joined);
+  typed = { at: now, digit: joined ? '' : key };
+}
+function moveCursor(rows: number, columns: number): void {
+  const c = strip.cursor, line = tab?.line;
+  if (!c || !line) return;
+  typed.digit = '';
+  const to = columns ? line.beside(c.step, c.col, columns) : c;
+  strip.cursor = { step: to.step, col: to.col, row: clamp(c.row + rows, 0, line.rowsAt(to.step) - 1) };
+  wave.reveal(map.toAudio(line.position(to.step, to.col)));
+  renderCursor();
+}
+const shiftString = (by: number) => edit((t, cell) => {
+  const done = moveNote(t, cell, by);
+  if (done) strip.cursor!.row += by;
+  return done;
+});
+const copyHere = () => { const c = strip.cursor; if (c && song?.tab && tab?.line) { barCopied = copyBar(song.tab.data as string, tab.line.system(c.step), c.col); renderCursor(); } };
+const pasteHere = () => { const bar = barCopied; if (bar) edit((t, cell) => pasteBar(t, cell.system, cell.col, bar)); };
+/** @returns whether the key meant something to the editor */
+function editKey(e: KeyboardEvent): boolean {
+  const c = strip.cursor;
+  if (!editing() || !c) return false;
+  if (e.ctrlKey || e.metaKey) {
+    if (e.key === 'c' && !getSelection()?.toString()) copyHere(); else if (e.key === 'v' && barCopied) pasteHere(); else return false;
+    return true;
+  }
+  if (e.altKey) { if (e.key === 'ArrowUp') shiftString(-1); else if (e.key === 'ArrowDown') shiftString(1); else return false; return true; }
+  if (/^\d$/.test(e.key)) typeFret(e.key);
+  else if (e.key === 'x') edit((t, cell) => setFret(t, cell, 'x'));
+  else if (e.key === 'Delete' || e.key === 'Backspace') edit(removeNote);
+  else if (/^[hpb/\\~]$/.test(e.key)) edit((t, cell) => toggleMark(t, cell, e.key));
+  else if (e.key === 'ArrowLeft') moveCursor(0, -1); else if (e.key === 'ArrowRight') moveCursor(0, 1);
+  else if (e.key === 'ArrowUp') moveCursor(-1, 0); else if (e.key === 'ArrowDown') moveCursor(1, 0);
+  else if (e.key === 'Escape') { strip.cursor = null; renderCursor(); }
+  else return false;
+  return true;
+}
 
 let dragged: TabDoc['pins'] | null = null;
 strip.onpick = s => { onPick(s); if (syncing() && player) wave.reveal(player.position()); };
@@ -725,7 +840,23 @@ click('pin-start', () => onPick(0));
 click('nudge-back', () => nudge(-0.05));
 click('nudge-fwd', () => nudge(0.05));
 click('pins-clear', () => setPins([], true));
-click('undo', undoSync);
+click('undo', undoTab);
+click('edit', () => setEditing(!editing()));
+strip.onplace = c => { (document.activeElement as HTMLElement | null)?.blur(); strip.cursor = c; typed.digit = ''; renderCursor(); };
+input('edit-fret').onchange = () => { const v = input('edit-fret').value.trim().toLowerCase(); if (/^([0-2]?\d|3[0-6]|x)$/.test(v)) edit((t, cell) => setFret(t, cell, v === 'x' ? v : String(Number(v)))); else if (!v) edit(removeNote); renderCursor(); };
+click('note-delete', () => edit(removeNote));
+click('note-up', () => shiftString(-1));
+click('note-down', () => shiftString(1));
+$('marks').append(...([['h', 'hammer-on'], ['p', 'pull-off'], ['b', 'bend'], ['/', 'slide up'], ['\\', 'slide down'], ['~', 'vibrato']] as const).map(([mark, name]) => {
+  const b = button(mark, () => edit((t, cell) => toggleMark(t, cell, mark)), `Add or remove a ${name}`);
+  b.className = 'needs-note';
+  return b;
+}));
+click('bar-copy', copyHere);
+click('bar-paste', pasteHere);
+click('bar-add', () => edit((t, cell) => addBar(t, cell.system, cell.col)));
+click('bar-delete', () => edit((t, cell) => deleteBar(t, cell.system, cell.col)));
+click('edit-play', () => { const c = strip.cursor; if (c && tab?.line && player) { jump(map.toAudio(tab.line.position(c.step, c.col))); if (!player.playing) togglePlay(); } });
 click('tap', tapBar);
 click('original', () => showOriginal($('original').getAttribute('aria-pressed') !== 'true'));
 input('guide').onchange = () => { guide.enabled = input('guide').checked; guide.reset(); };
@@ -734,7 +865,8 @@ input('guide-vol').oninput = () => { guide.volume = Number(input('guide-vol').va
 
 addEventListener('keydown', e => {
   const el = e.target as HTMLElement;
-  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && undone.length && !el.matches('textarea,input:not([type=range],[type=checkbox])') && !document.querySelector('dialog[open]')) { e.preventDefault(); undoSync(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && undone.length && !el.matches('textarea,input:not([type=range],[type=checkbox])') && !document.querySelector('dialog[open]')) { e.preventDefault(); undoTab(); return; }
+  if (!document.querySelector('dialog[open]') && !el.matches('textarea,select,input:not([type=range],[type=checkbox])') && editKey(e)) { e.preventDefault(); return; }
   if (!player || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
   if (el.matches('textarea,select,input:not([type=range],[type=checkbox])')) return;
   const keys: Record<string, () => void> = {

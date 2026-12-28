@@ -4,6 +4,9 @@ import type { LineNote, TabLine } from './line';
 
 const TOP = 20, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8';
 
+/** A place in the tab: a string, and a column of the line played at a step. */
+export interface Cursor { step: number; row: number; col: number }
+
 /** The tab as one line under the waveform, on the same time axis. Click a note to use it, drag it to where it sounds. */
 export class TabStrip {
   onpick = (_s: number) => {};
@@ -12,6 +15,10 @@ export class TabStrip {
   ondrop = (_commit: boolean) => {};
   /** Double click on a note that holds a sync point. */
   onrelease = (_note: LineNote, _near: number) => {};
+  /** While editing, a click chooses a place in the tab instead. */
+  editing = false;
+  cursor: Cursor | null = null;
+  onplace = (_c: Cursor) => {};
   /** Moves a dragged time onto a sound. */
   snap = (t: number, _reach: number) => t;
   /** Sync points, in the tab's own units. */
@@ -25,6 +32,11 @@ export class TabStrip {
     this.g = canvas.getContext('2d')!;
     // Registered before the waveform's own gestures, which then handle everything that is not a note.
     canvas.addEventListener('pointerdown', e => {
+      if (this.editing && e.button === 0) {
+        const c = this.cellAt(e.offsetX, e.offsetY);
+        if (c) { e.stopImmediatePropagation(); this.onplace(c); }
+        return;
+      }
       const note = e.button === 0 ? this.noteAt(e.offsetX, e.offsetY) : null;
       if (!note) return;
       e.stopImmediatePropagation();
@@ -34,6 +46,7 @@ export class TabStrip {
     canvas.addEventListener('pointermove', e => {
       const h = this.held;
       if (!h) {
+        if (this.editing) { if (!e.buttons && this.cellAt(e.offsetX, e.offsetY)) { e.stopImmediatePropagation(); canvas.style.cursor = 'cell'; } return; }
         if (!e.buttons && this.noteAt(e.offsetX, e.offsetY)) { e.stopImmediatePropagation(); canvas.style.cursor = 'grab'; }
         return;
       }
@@ -53,7 +66,7 @@ export class TabStrip {
     });
     canvas.addEventListener('pointercancel', () => { if (this.held) this.end(false); });
     addEventListener('keydown', e => { if (e.key === 'Escape' && this.held?.moved) this.end(false); });
-    canvas.addEventListener('dblclick', e => { const n = this.noteAt(e.offsetX, e.offsetY); if (n && this.pinned(n)) this.onrelease(n, this.near(n)); });
+    canvas.addEventListener('dblclick', e => { if (this.editing) return; const n = this.noteAt(e.offsetX, e.offsetY); if (n && this.pinned(n)) this.onrelease(n, this.near(n)); });
     wave.listen(canvas);
   }
   private end(commit: boolean): void { this.held = null; this.wave.held = false; this.wave.guide = null; this.canvas.style.cursor = ''; this.ondrop(commit); }
@@ -73,7 +86,7 @@ export class TabStrip {
   private near(n: LineNote): number { return this.line!.column(n.s) * 1.3; }
   private pinned(n: LineNote): boolean { const near = this.near(n); return this.pins.some(p => Math.abs(p - n.s) <= near); }
   private x(n: { at: number }): number { return this.wave.x(this.map!.toAudio(n.at)); }
-  private y(n: LineNote): number { return TOP + ROW * (n.row + 0.5 + (this.line!.rows - n.rows) / 2); }
+  private y(n: { row: number; rows: number }): number { return TOP + ROW * (n.row + 0.5 + (this.line!.rows - n.rows) / 2); }
   private readable(): boolean {
     const { a, b } = this.wave.range;
     return this.line!.spacing() / this.map!.slopeAt((a + b) / 2) / (b - a) * this.canvas.clientWidth >= 7;
@@ -86,6 +99,18 @@ export class TabStrip {
       if (dx <= 11 && dy <= ROW / 2 + 1 && dx + dy / 4 < score) { best = n; score = dx + dy / 4; }
     }
     return best;
+  }
+  /** The place to edit nearest to a point: in line with a note close by, or else any column. */
+  private cellAt(x: number, y: number): Cursor | null {
+    const l = this.line;
+    if (!l || !this.map || !this.wave.duration || y < TOP - 2 || !this.readable()) return null;
+    const at = this.map.toTab(this.wave.time(x));
+    if (at < -0.05 || at > l.total + 0.05) return null;
+    const hit = this.noteAt(x, y);
+    if (hit) return { step: hit.step, row: hit.row, col: hit.col };
+    const near = this.visible(l.notes).map(n => ({ n, d: Math.abs(this.x(n) - x) })).reduce<{ n: LineNote; d: number } | null>((a, b) => (a && a.d <= b.d ? a : b), null);
+    const { step, col } = near && near.d < 8 ? near.n : l.spot(at), rows = l.rowsAt(step);
+    return { step, col, row: Math.min(rows - 1, Math.max(0, Math.round((y - TOP) / ROW - 0.5 - (l.rows - rows) / 2))) };
   }
   private visible(list: LineNote[]): LineNote[] {
     const { a, b } = this.wave.range, pad = (b - a) * 0.02, l = this.line!;
@@ -143,6 +168,13 @@ export class TabStrip {
         g.fillStyle = held || pinned || n.at === now ? '#1d2420' : n.at < now ? '#a5e3c6' : '#fff';
         g.fillText(n.text, x, y + 0.5);
       }
+    }
+    const c = this.cursor;
+    if (this.editing && c && readable) {
+      const at = line.position(c.step, c.col), y = this.y({ row: c.row, rows: line.rowsAt(c.step) }), note = line.notes.find(n => n.step === c.step && n.row === c.row && n.col === c.col);
+      font(14, 700);
+      const half = note ? g.measureText(note.text).width / 2 + 5 : 7;
+      g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.roundRect(this.x({ at }) - half, y - 10.5, half * 2, 21, 4); g.stroke();
     }
     g.fillStyle = PIN;
     for (const p of this.pins) g.fillRect(this.x({ at: line.toBars(p) }) - 0.5, 0, 1, h);

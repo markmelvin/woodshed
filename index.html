@@ -77,8 +77,9 @@
       <h2>Tab</h2>
       <span id="tab-name"></span>
       <select id="track" aria-label="Instrument" hidden></select>
-      <button id="undo" title="Undo the last sync change (Ctrl Z)" hidden>Undo sync</button>
-      <button id="original" aria-pressed="false" hidden>Original text</button>
+      <button id="undo" title="Undo the last change to the tab or its sync points (Ctrl Z)" hidden>Undo</button>
+      <button id="original" aria-pressed="false" hidden>Show as text</button>
+      <button id="edit" aria-pressed="false" hidden>Edit tab</button>
       <button id="sync" aria-pressed="false" hidden>Sync to song</button>
       <label id="guide-wrap" hidden><input id="guide" type="checkbox"> Play tab notes <input id="guide-vol" type="range" min="0" max="1" step="0.01" aria-label="Tab notes volume"></label>
       <button id="tab-remove" hidden>Remove tab</button>
@@ -87,6 +88,16 @@
       <p id="sync-how"></p>
       <div class="row"><button id="tap" title="T" hidden>Tap each bar</button><button id="pin-start">Tab starts here</button><button id="nudge-back">Tab 50 ms earlier</button><button id="nudge-fwd">Tab 50 ms later</button><button id="pins-clear">Clear sync points</button></div>
       <div class="row" id="pins"></div>
+    </div>
+    <div id="edit-panel" hidden>
+      <p>Click any spot in the tab above, then type a fret number. Arrow keys move around, Delete removes a note, and Alt ↑ ↓ moves it to another string.</p>
+      <div class="row">
+        <span class="group"><label>Fret <input id="edit-fret" class="needs-cell" inputmode="text" maxlength="2" autocomplete="off"></label><button id="note-delete" class="needs-note">Delete note</button><button id="note-up" class="needs-note">String up</button><button id="note-down" class="needs-note">String down</button></span>
+        <span class="group" id="marks"></span>
+        <span class="group"><button id="bar-copy" class="needs-cell">Copy bar</button><button id="bar-paste">Paste over bar</button><button id="bar-add" class="needs-cell">Add empty bar after</button><button id="bar-delete" class="needs-cell">Delete bar</button></span>
+        <button id="edit-play" class="needs-cell">Play from here</button>
+      </div>
+      <label id="edit-once-wrap" hidden><input id="edit-once" type="checkbox"> <span id="edit-once-label"></span></label>
     </div>
     <div id="tab-find">
       <div>

@@ -1,23 +1,25 @@
 /** Turns a text tab, unrolled into playing order, into one straight line measured in bars. */
 import type { Step } from './repeats';
-import type { TextBlock } from './textparse';
+import type { System, TextBlock } from './textparse';
 
-type System = Extract<TextBlock, { kind: 'system' }>;
 /** `row` 0 is the top string. */
 interface Mark { col: number; row: number; text: string }
 /** Columns `from`…`to` hold one bar, starting `at` bars into its line and lasting `len`. */
-interface Bar { from: number; to: number; at: number; len: number; closed: boolean }
+export interface Bar { from: number; to: number; at: number; len: number; closed: boolean }
 interface Staff { start: number; width: number; names: string[]; notes: Mark[]; marks: Mark[]; bars: Bar[]; len: number }
 
 /** `at` = position in bars; `s` = position in lines as played, which is what sync points are saved in. */
-export interface LineNote { at: number; s: number; row: number; rows: number; text: string }
+export interface LineNote { at: number; s: number; row: number; rows: number; text: string; /** where it is written: the step of the playing order, and the column */ step: number; col: number }
 export interface LineSection { from: number; to: number; name: string }
 
 /** Most of the dashes before a bar's first note are just layout, so that note counts as landing on the bar line. */
 const MAX_LEAD = 3;
 const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1];
 
-function readStaff(b: System): Staff {
+/** The note itself, without brackets. */
+export const digits = (text: string) => text.replace(/[()<>]/g, '');
+
+export function readStaff(b: System): Staff {
   const { start, width } = b, notes: Mark[] = [], marks: Mark[] = [];
   b.staff.forEach((line, row) => {
     for (const m of line.slice(start).matchAll(/\d+|[xX]/g)) {
@@ -79,7 +81,7 @@ export class TabLine {
       const staff = this.staves[step.system];
       this.starts.push(at);
       for (const b of staff.bars) this.bars.push(at + b.at);
-      const place = (m: Mark): LineNote => ({ at: at + this.barAt(staff, m.col), s: i + (m.col - staff.start) / (staff.width - staff.start), row: m.row, rows: staff.names.length, text: m.text });
+      const place = (m: Mark): LineNote => ({ at: at + this.barAt(staff, m.col), s: i + (m.col - staff.start) / (staff.width - staff.start), row: m.row, rows: staff.names.length, text: m.text, step: i, col: m.col });
       this.notes.push(...staff.notes.map(place));
       this.marks.push(...staff.marks.map(place));
       const before = steps[i - 1], title = titles.get(step.system);
@@ -114,6 +116,27 @@ export class TabLine {
     const i = this.starts.findLastIndex(x => x <= at + 1e-9), staff = this.staves[this.steps[i].system], in_ = at - this.starts[i];
     const b = staff.bars.findLast(b => b.at <= in_ + 1e-9)!, [first, cols] = this.span(b);
     return i + (first + Math.max(0, in_ - b.at) / b.len * cols - staff.start) / (staff.width - staff.start);
+  }
+  system(step: number): number { return this.steps[step].system; }
+  /** How many times the line at a step is played altogether. */
+  passes(step: number): number { return this.steps.filter(s => s.system === this.steps[step].system).length; }
+  rowsAt(step: number): number { return this.staves[this.steps[step].system].names.length; }
+  /** Where a column of the text falls, in bars. */
+  position(step: number, col: number): number { return this.starts[step] + this.barAt(this.staves[this.steps[step].system], col); }
+  /** The column of the text nearest to a position in bars, never on a bar line. */
+  spot(at: number): { step: number; col: number } {
+    const s = Math.min(this.steps.length - 1e-6, Math.max(0, this.toLines(at))), step = Math.floor(s), staff = this.staves[this.steps[step].system];
+    const col = Math.round(staff.start + (s - step) * (staff.width - staff.start)), bar = staff.bars.findLast(b => col >= b.from) ?? staff.bars[0];
+    return { step, col: Math.min(bar.to - 1, Math.max(bar.from, col)) };
+  }
+  /** The next column to the right (1) or left (−1), passing over bar lines and on to the next line. */
+  beside(step: number, col: number, by: number): { step: number; col: number } {
+    const inside = (st: number, c: number) => this.staves[this.steps[st].system].bars.some(b => c >= b.from && c < b.to);
+    for (let c = col + by; c >= 0 && c < this.staves[this.steps[step].system].width; c += by) if (inside(step, c)) return { step, col: c };
+    const next = step + by;
+    if (next < 0 || next >= this.steps.length) return { step, col };
+    const bars = this.staves[this.steps[next].system].bars;
+    return { step: next, col: by > 0 ? bars[0].from : bars.at(-1)!.to - 1 };
   }
   /** One text column at `s`, in lines. */
   column(s: number): number { const staff = this.staves[this.steps[Math.min(this.steps.length - 1, Math.max(0, Math.floor(s)))].system]; return 1 / (staff.width - staff.start); }
