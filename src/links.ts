@@ -35,6 +35,8 @@ export function tabSearches(name: string, instrument: 'guitar' | 'bass'): { labe
   ];
 }
 
+export const lyricSearch = (name: string): string => `https://www.google.com/search?q=${encodeURIComponent(`${name} lyrics`)}`;
+
 export interface Shared { videoId: string; speed: number; semitones: number; loop: { a: number; b: number } | null }
 
 export function shareHash(s: Shared): string {

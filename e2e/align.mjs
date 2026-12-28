@@ -45,6 +45,11 @@ try {
   await page.click('#tab-remove'); await page.setInputFiles('#tab-file', { name: 'tune.gp', mimeType: 'application/octet-stream', buffer: score() }); await page.waitForSelector('#tab-host svg'); await wait(500);
   await page.click('#align'); const gp = await said(), at = await pins('.chip');
   check('a Guitar Pro file can be aligned too', gp.includes('Lined up') && at.length >= 4 && Math.abs(at[0] - when(0)) < 0.11 && at.slice(0, -1).every(t => Math.min(...ORDER.map((_, b) => Math.abs(t - when(b)))) < 0.12), `${at.join(' ')}; ${gp}`);
+  // A second part with the same bars takes over the timing, and is then listened for as well.
+  await page.click('#tab-remove'); await page.fill('#tab-text', staff(ORDER)); await page.click('#tab-paste'); await said(); const one = await pins('.chip');
+  await page.click('#part-add'); await page.fill('#tab-text', staff(ORDER)); await page.click('#tab-paste'); await wait(400);
+  check('a new part with the same bars is already in time', one.length > 3 && (await pins('.chip')).join() === one.join() && (await page.textContent('#align-out')).includes('same timing'));
+  await page.click('#align'); await page.waitForFunction(() => /2 parts/.test(document.getElementById('align-out').textContent)); check('auto-align listens for both', Math.abs((await pins('.chip'))[0] - when(0)) < 0.11);
   check('no page errors', !errors.length, errors.join(' | '));
 } catch (err) { check('run completed', false, err.message); await shot(page, 'crash-align'); }
 await browser.close(); server.close(); finish();

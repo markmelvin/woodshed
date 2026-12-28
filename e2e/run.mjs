@@ -7,5 +7,5 @@ const run = name => new Promise(resolve => {
   p.on('close', code => { console.log(`== ${name}\n${out}`); resolve(code); });
 });
 const results = [];
-for (const group of [['audio', 'record', 'tabs'], ['strip', 'share', 'edit', 'align', 'parts']]) results.push(...await Promise.all(group.map(run)));
+for (const group of [['audio', 'record', 'tabs'], ['strip', 'share', 'edit'], ['align', 'parts', 'lyrics']]) results.push(...await Promise.all(group.map(run)));
 process.exitCode = results.some(Boolean) ? 1 : 0;

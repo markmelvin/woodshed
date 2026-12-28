@@ -15,7 +15,7 @@ function tune(length, start = 0, seed = 5) {
   return buf;
 }
 const server = await serve(), first = await launch(), other = await launch();
-const ready = page => page.waitForFunction(() => document.getElementById('play').textContent === 'Play');
+const ready = page => page.waitForFunction(() => { const p = document.getElementById('play'); return p.textContent === 'Play' && !p.disabled && !document.getElementById('practice').hidden; });
 const chips = async page => (await page.locator('#pins .chip button:first-child').allTextContents()).join(' ');
 const wav = (name, buffer) => ({ name, mimeType: 'audio/wav', buffer });
 try {
@@ -43,7 +43,7 @@ try {
   check('their own copy is lined up', /0:08\.[45]/.test(moved) && await b.textContent('#speed-out') === '70%' && await b.locator('.strip').isVisible(), `${sent} became ${moved}`);
   check('and it says so', (await b.textContent('#notice')).includes('matches'));
   // An update from the sender reuses the audio already here.
-  await b.click('#home'); await b.setInputFiles('#file', bare); await b.waitForSelector('#clash[open]'); await b.click('#clash button[value=update]'); await ready(b);
+  await b.click('#home'); await b.setInputFiles('#file', bare); await b.waitForSelector('#clash[open]'); await b.click('#clash button[value=update]'); await b.waitForSelector('#notice:visible'); await ready(b);
   check('an update reuses the audio', await chips(b) === moved, await chips(b));
   await b.click('#home'); await b.waitForSelector('#songs .name'); check('and replaces the song', await b.locator('#songs li').count() === 1);
   await b.setInputFiles('#file', full); await b.waitForSelector('#clash[open]'); await b.click('#clash button[value=both]'); await ready(b);

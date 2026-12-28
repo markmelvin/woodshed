@@ -63,6 +63,8 @@ export async function unpack(file: Blob): Promise<Bundle> {
     trainer: { from: number(tr.from, 25, 150, 60), to: number(tr.to, 25, 150, 100), step: number(tr.step, 1, 50, 5), every: number(tr.every, 1, 50, 2) },
     tabs, tab: tabs[whole(info.active, MOST_PARTS)] ?? tabs[0] ?? null,
   });
+  const words = list(s.lyrics).slice(0, 3000).map(l => ({ t: typeof l.t === 'number' && Number.isFinite(l.t) ? Math.min(MOST, Math.max(0, l.t)) : null, text: text(l.text, 500) }));
+  if (words.length) song.lyrics = words;
   const about = object(info.audio);
   return { song, print: files.fingerprint ?? null, audio: files.audio ? new File([files.audio as Uint8Array<ArrayBuffer>], text(about.name) || 'song.wav', { type: /^(audio|video)\/[\w.+-]+$/.test(text(about.type)) ? text(about.type) : '' }) : null };
 }
@@ -94,5 +96,6 @@ export function retime(song: Song, { k, offset }: Fit): void {
   if (song.loop) song.loop = move(song.loop);
   if (song.loop && song.loop.b - song.loop.a < 0.1) song.loop = null;
   song.sections = song.sections.map(move).filter(l => l.b - l.a >= 0.1);
+  if (song.lyrics) song.lyrics = song.lyrics.map(l => (l.t === null ? l : { ...l, t: Math.max(0, at(l.t)) }));
   for (const tab of song.tabs) tab.pins = tab.pins.map(p => ({ ...p, t: at(p.t) }));
 }

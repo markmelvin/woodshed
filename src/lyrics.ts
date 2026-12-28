@@ -33,7 +33,7 @@ export function lineTimes(lines: LyricLine[], duration: number): number[] {
   if (!known.length) return lines.map((_, i) => duration * (i + 0.5) / (n + 1));
   const first = known[0], last = known.at(-1)!, pace = last > first ? (out[last] - out[first]) / (last - first) : Math.min(4, duration / n);
   for (let k = 1; k < known.length; k++) { const a = known[k - 1], b = known[k]; for (let i = a + 1; i < b; i++) out[i] = out[a] + (out[b] - out[a]) * (i - a) / (b - a); }
-  const head = Math.min(pace, out[first] / (first + 1)), tail = Math.min(pace, Math.max(0.2, (duration - out[last]) / (n - last)));
+  const head = Math.min(pace, out[first] / (first + 1)), tail = Math.min(pace, Math.max(0.01, (duration - out[last]) / (n - last)));
   for (let i = 0; i < first; i++) out[i] = out[first] - head * (first - i);
   for (let i = last + 1; i < n; i++) out[i] = out[last] + tail * (i - last);
   return out;

@@ -23,6 +23,7 @@ export class Waveform {
   private view = { a: 0, b: 0 };
   private drag: { x: number; t: number; edge: 'a' | 'b' | null; moved: boolean } | null = null;
   private playhead = 0;
+  private drawnAt = 0;
   /** Looking elsewhere while the song plays should not be yanked straight back. */
   private browsingUntil = 0;
   private readonly main: Layer;
@@ -126,6 +127,9 @@ export class Waveform {
 
   draw(pos: number, playing: boolean): void {
     this.playhead = pos;
+    // Catches up equally fast however often the screen is redrawn.
+    const now = performance.now(), ease = 1 - Math.exp((this.drawnAt - now) / 75);
+    this.drawnAt = now;
     const { g, w, h } = this.main.begin();
     const o = this.whole.begin();
     if (!this.duration || !w) return;
@@ -135,7 +139,7 @@ export class Waveform {
       // A loop that fits stands still, so the phrase does not jump back on every pass. Otherwise the song glides past a fixed playhead.
       const target = !inLoop ? pos - len * HEAD : l.a >= this.view.a && l.b <= this.view.b ? this.view.a : l.a - (len - l.b + l.a) / 2;
       const off = Math.min(this.duration - len, Math.max(0, target)) - this.view.a;
-      this.pan(Math.abs(off) > len ? off : off * 0.2);
+      this.pan(Math.abs(off) > len ? off : off * ease);
     }
     if (this.loop) {
       g.fillStyle = 'rgba(224,165,38,.22)';

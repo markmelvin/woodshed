@@ -34,6 +34,7 @@
 <main id="practice" hidden>
   <div id="stage"><div id="video" hidden></div><div class="waves">
     <canvas id="wave" aria-label="Song timeline. Click to jump, drag to loop."></canvas>
+    <canvas id="lyrics" aria-label="Lyrics on the song's timeline. Click a line to jump to it, drag it to where it is sung." hidden></canvas>
     <div id="strips"></div>
     <canvas id="overview" title="The whole song. Click to jump, drag to move the zoomed view." aria-label="Whole song overview"></canvas>
     <div class="zoom"><span id="wave-hint">Click to jump, drag to loop</span><button id="zoom-out" title="Zoom out (Shift Z)" aria-label="Zoom out">−</button><button id="zoom-in" title="Zoom in (Z, or scroll on the waveform)" aria-label="Zoom in">+</button><button id="zoom-loop">Zoom to loop</button><button id="zoom-all">Whole song</button></div>
@@ -72,6 +73,11 @@
     </div>
   </div>
 
+  <section id="lyrics-panel">
+    <button id="lyrics-add">Add lyrics</button>
+    <div id="lyrics-bar" class="row" hidden><h2>Lyrics</h2><button id="lyrics-undo" hidden>Undo</button><button id="lyrics-time" aria-pressed="false">Time the lines</button><button id="lyrics-tap" class="primary" title="L" hidden>This line starts now</button><button id="lyrics-edit">Edit words</button><button id="lyrics-remove">Remove lyrics</button></div>
+    <p class="hint" id="lyrics-state" role="status"></p>
+  </section>
   <section id="tab-panel">
     <div class="tab-bar" id="tab-bar" hidden>
       <input id="part-name" aria-label="Name of this part" title="Name of this part">
@@ -151,6 +157,13 @@
   <label id="send-choice"><input id="send-audio" type="checkbox"> Include the audio</label>
   <p class="hint" id="send-hint">Without the audio, they add their own copy of the song and Woodshed lines everything up with it. Include it only if you have the right to share the recording.</p>
   <div class="row"><button id="send-save" class="primary">Save file</button><form method="dialog"><button>Cancel</button></form></div>
+</dialog>
+
+<dialog id="words">
+  <h2>Lyrics</h2>
+  <p>Paste the words, one line for each line sung. <a id="lyrics-find" target="_blank" rel="noopener">Search for them</a>. Lyrics with times in them (LRC files) are lined up straight away.</p>
+  <textarea id="words-text" rows="14" aria-label="Lyrics" placeholder="First line&#10;Second line&#10;…or [00:12.50]First line"></textarea>
+  <div class="row"><button id="words-save" class="primary">Use these</button><label class="filepick">Open an .lrc file<input id="words-file" type="file" accept=".lrc,.txt"></label><form method="dialog"><button>Cancel</button></form></div>
 </dialog>
 
 <dialog id="need">

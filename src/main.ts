@@ -4,7 +4,9 @@ import { FilePlayer } from './engine/file-player';
 import { audioContext, type Player } from './engine/player';
 import { canRecord, MAX_MINUTES, Recorder } from './engine/recorder';
 import { canRetune, YouTubePlayer } from './engine/youtube-player';
-import { parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
+import { formatLyrics, parseLyrics, placeLine, tapLine, type LyricLine } from './lyrics';
+import { LyricsLane } from './lyrics-lane';
+import { lyricSearch, parseShareHash, searchName, shareHash, tabSearches, youtubeId, type Shared } from './links';
 import { deleteSong, getAudio, getSong, listSongs, newSong, saveAudio, saveSong, type Song, type TabDoc } from './store';
 import { addBar, copyBar, deleteBar, isolate, moveNote, pasteBar, removeNote, setFret, shiftPins, systems, toggleMark, type Cell, type Edited, type TabText } from './tabs/edit';
 import { extractTab } from './tabs/extract';
@@ -47,6 +49,7 @@ interface Part { doc: TabDoc; view: TabView | null; map: TimeMap; strip: TabStri
 let parts: Part[] = [];
 /** The part that the controls below work on. `tab`, `map` and `strip` are its view, timing and strip. */
 let active: Part | null = null;
+const lane = new LyricsLane($<HTMLCanvasElement>('lyrics'), wave);
 const noStrip = new TabStrip(document.createElement('canvas'), wave);
 let strip = noStrip;
 let guideVolume = 0.5;
@@ -79,7 +82,7 @@ async function showLibrary(): Promise<void> {
   $('songs').replaceChildren(...songs.map(s => {
     const li = document.createElement('li'), open = button(s.title, () => { void openSaved(s.id); }), small = document.createElement('small');
     open.className = 'name';
-    small.textContent = [s.kind === 'youtube' ? 'YouTube' : s.needs ? 'needs your copy of the audio' : 'file', s.tabs.length > 1 ? `${s.tabs.length} parts` : s.tab ? 'tab' : ''].filter(Boolean).join(', ');
+    small.textContent = [s.kind === 'youtube' ? 'YouTube' : s.needs ? 'needs your copy of the audio' : 'file', s.tabs.length > 1 ? `${s.tabs.length} parts` : s.tab ? 'tab' : '', s.lyrics ? 'lyrics' : ''].filter(Boolean).join(', ');
     open.append(small);
     li.append(open, ...(s.kind === 'file' && !s.needs ? [button('Export audio', () => { void exportAudio(s); })] : []), button('Remove', async () => {
       if (confirm(`Remove “${s.title}” with its loops and tab from this browser?`)) { await deleteSong(s.id); void showLibrary(); }
@@ -90,6 +93,7 @@ async function showLibrary(): Promise<void> {
 
 function closeSong(): void {
   dropParts();
+  timing = false;
   player?.destroy(); player = null;
   song = null; songAudio = null; onsets = [];
   wave.wave = null; wave.duration = 0; wave.loop = null; wave.pins = [];
@@ -154,12 +158,12 @@ async function attachAudio(s: Song, audio: Blob): Promise<void> {
 }
 /** Moves shared sync points onto this copy of the recording. False when it is the wrong one. */
 function fitToAudio(s: Song, buffer: AudioBuffer): string | false {
-  const print = s.needs?.print, timed = s.tabs.some(t => t.pins.length) || s.sections.length || s.loop;
+  const print = s.needs?.print, timed = s.tabs.some(t => t.pins.length) || s.sections.length || s.loop || s.lyrics?.some(l => l.t !== null);
   const fit = print && matchRecordings(print, fingerprint(buffer));
   if (print && !fit && !confirm('This does not sound like the recording the song was shared with. Use it anyway?')) return false;
   delete s.needs;
   if (fit) retime(s, fit);
-  return !print || !timed ? '' : fit ? 'Your copy matches, and the tab and loops have been lined up with it.' : 'The tab and loops may start early or late with this recording. Drag a tab note to where you hear it to put that right.';
+  return !print || !timed ? '' : fit ? 'Your copy matches, and everything has been lined up with it.' : 'The tab, lyrics and loops may start early or late with this recording. Drag a tab note or a line of lyrics to where you hear it to put that right.';
 }
 async function openShared(file: File): Promise<void> {
   try {
@@ -225,7 +229,7 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
   $('video').hidden = next.kind !== 'youtube';
   $<HTMLButtonElement>('play').disabled = true;
   $('play').textContent = 'Loading…';
-  showTitle(); renderAll();
+  showTitle(); renderAll(); renderLyrics();
   await openParts().catch(fail);
   if (mine !== session) return false;
   let message = '';
@@ -250,10 +254,10 @@ async function openSong(next: Song, audio?: Blob): Promise<boolean> {
     if (mine === session) { await showLibrary(); fail(e); }
     return false;
   }
-  player.onchange = () => { wave.setDuration(player?.duration ?? 0); rebuildMap(); renderTransport(); };
+  player.onchange = () => { wave.setDuration(player?.duration ?? 0); rebuildMap(); renderLyrics(); renderTransport(); };
   $<HTMLButtonElement>('play').disabled = false;
   wave.setDuration(player.duration);
-  rebuildMap();
+  rebuildMap(); renderLyrics();
   if (song.loop && song.loop.a >= player.duration && player.duration) song.loop = null;
   if (player instanceof YouTubePlayer && pitch()) {
     song.semitones = 0; song.cents = 0;
@@ -389,6 +393,7 @@ function showTitle(): void {
   document.title = `${song.title} · Woodshed`;
   input('tab-query').value = searchName(song.title);
   renderLinks();
+  $<HTMLAnchorElement>('lyrics-find').href = lyricSearch(searchName(song.title));
 }
 function renderTransport(): void {
   const label = player?.ad ? 'Ad playing…' : player?.playing ? 'Pause' : 'Play';
@@ -710,10 +715,10 @@ const fromMusic = (m: number) => tab?.line?.toLines(m) ?? m;
 const settle = (s: number) => fromMusic(toMusic(s));
 type Saved = Pick<TabDoc, 'data' | 'repeats' | 'replays' | 'pins'>;
 /** Every part as it was, since a change to one can move the others. */
-interface Moment { active: TabDoc; parts: { doc: TabDoc; was: Saved }[] }
+interface Moment { lyrics: LyricLine[] | undefined; active: TabDoc | null; parts: { doc: TabDoc; was: Saved }[] }
 let undone: Moment[] = [];
 function remember(): void {
-  if (active) undone = [...undone.slice(-99), { active: active.doc, parts: parts.map(({ doc }) => ({ doc, was: { data: doc.data, repeats: doc.repeats, replays: doc.replays, pins: doc.pins } })) }];
+  if (song) undone = [...undone.slice(-99), { lyrics: song.lyrics, active: active?.doc ?? null, parts: parts.map(({ doc }) => ({ doc, was: { data: doc.data, repeats: doc.repeats, replays: doc.replays, pins: doc.pins } })) }];
 }
 let zoomToTab = false;
 function setPins(pins: TabDoc['pins'], undoable = false): void {
@@ -725,7 +730,7 @@ function setPins(pins: TabDoc['pins'], undoable = false): void {
 }
 function renderPins(): void {
   const pins = song?.tab?.pins ?? [];
-  $('undo').hidden = !undone.length;
+  $('undo').hidden = $('lyrics-undo').hidden = !undone.length;
   $('pins').replaceChildren(...pins.map(p => {
     const chip = document.createElement('span');
     chip.className = p.auto === 'unsure' ? 'chip unsure' : 'chip';
@@ -751,7 +756,8 @@ function onPick(s: number): void {
 }
 async function undoTab(): Promise<void> {
   const last = undone.pop();
-  if (!last) return;
+  if (!last || !song) return;
+  song.lyrics = last.lyrics;
   for (const p of parts) {
     const was = last.parts.find(x => x.doc === p.doc)?.was, { doc } = p;
     if (!was) continue;
@@ -760,8 +766,61 @@ async function undoTab(): Promise<void> {
     if (!same) redraw(p);
   }
   if (active?.doc !== last.active) await activate(parts.find(p => p.doc === last.active) ?? active);
-  rebuildMap(); renderParts(); renderPins(); quiet(); save();
+  rebuildMap(); renderParts(); renderPins(); renderLyrics(); quiet(); save();
 }
+
+// ---------- lyrics ----------
+/** Tapping along: which line comes next. */
+let timing = false, nextLine = 0;
+let draggedLines: LyricLine[] | null = null;
+function renderLyrics(): void {
+  const lines = song?.lyrics;
+  lane.show(lines ?? []);
+  $('lyrics').hidden = $('lyrics-bar').hidden = !lines;
+  $('lyrics-add').hidden = !!lines;
+  if (!lines) return;
+  const untimed = lines.filter(l => l.t === null).length;
+  $('lyrics-time').setAttribute('aria-pressed', String(timing));
+  $('lyrics-tap').hidden = !timing;
+  $('lyrics-state').textContent = timing ? (lines[nextLine] ? `Press L, or the button, as this line starts: “${lines[nextLine].text}”` : 'That was the last line.')
+    : untimed ? `${untimed === lines.length ? 'No lines are' : `${untimed} of ${lines.length} lines are not`} timed yet. Drag lines to where they are sung, or press Time the lines and tap along.` : '';
+}
+function setLyrics(lines: LyricLine[] | undefined): void {
+  if (!song) return;
+  remember();
+  song.lyrics = lines?.length ? lines : undefined;
+  if (!song.lyrics) timing = false;
+  renderLyrics(); renderPins(); save();
+}
+function openWords(): void {
+  $<HTMLTextAreaElement>('words-text').value = formatLyrics(song?.lyrics ?? []);
+  $<HTMLDialogElement>('words').showModal();
+}
+function setTiming(on: boolean): void {
+  timing = on;
+  // Carry on from the first line that has no time, or from here when all of them do.
+  const lines = song?.lyrics ?? [], open = lines.findIndex(l => l.t === null);
+  nextLine = open >= 0 ? open : Math.max(0, lane.starts.findIndex(t => t >= (player?.position() ?? 0) - 0.3));
+  renderLyrics();
+}
+function tapWords(): void {
+  const lines = song?.lyrics;
+  if (!timing || !player || !lines?.[nextLine]) return;
+  const index = nextLine++;
+  setLyrics(tapLine(lines, index, player.position()));
+}
+lane.onpick = t => { if (timing) { nextLine = Math.max(0, lane.starts.indexOf(t)); renderLyrics(); } jump(t); };
+lane.snap = (t, reach) => nearest(onsets, t, reach) ?? t;
+lane.ondrag = (index, t) => { if (song?.lyrics) { draggedLines = placeLine(song.lyrics, index, t); lane.show(draggedLines); } };
+lane.ondrop = commit => { const to = draggedLines; draggedLines = null; if (commit && to) setLyrics(to); else renderLyrics(); };
+click('lyrics-add', openWords);
+click('lyrics-edit', openWords);
+click('lyrics-undo', () => undoTab());
+click('lyrics-time', () => setTiming(!timing));
+click('lyrics-tap', tapWords);
+click('lyrics-remove', () => { if (confirm('Remove the lyrics from this song?')) setLyrics(undefined); });
+click('words-save', () => { setLyrics(parseLyrics($<HTMLTextAreaElement>('words-text').value)); $<HTMLDialogElement>('words').close(); });
+input('words-file').onchange = async () => { const f = input('words-file').files?.[0]; input('words-file').value = ''; if (f) $<HTMLTextAreaElement>('words-text').value = await f.text(); };
 
 // ---------- editing the tab ----------
 const editing = () => strip.editing;
@@ -894,11 +953,12 @@ function frame(): void {
   requestAnimationFrame(frame);
   if (!player) return;
   const pos = player.position();
-  if (player.duration !== wave.duration) { wave.setDuration(player.duration); rebuildMap(); }
+  if (player.duration !== wave.duration) { wave.setDuration(player.duration); rebuildMap(); renderLyrics(); }
   if (player.ad !== undefined) renderTransport();
   $('clock').textContent = formatTime(pos);
   if (zoomToTab && wave.duration && strip.width) { zoomToTab = false; wave.zoomTo(strip.readableSpan(pos)); }
   wave.draw(pos, player.playing);
+  if (song?.lyrics) lane.draw(pos);
   for (const p of parts) if (!p.canvas.hidden) p.strip.draw(pos);
   tab?.setPosition(fromMusic(map.toTab(pos)), player.playing, map.slopeAt(pos) * player.speed);
 }
@@ -1078,7 +1138,7 @@ addEventListener('keydown', e => {
   if (el.matches('textarea,select,input:not([type=range],[type=checkbox])')) return;
   const keys: Record<string, () => void> = {
     ' ': togglePlay, ArrowLeft: () => skip(e.shiftKey ? -1 : -5), ArrowRight: () => skip(e.shiftKey ? 1 : 5), Home: () => jump(0), Backspace: toLoop,
-    t: () => { if (syncing()) tapBar(); }, z: () => wave.zoom(0.5), Z: () => wave.zoom(2),
+    t: () => { if (syncing()) tapBar(); }, l: tapWords, z: () => wave.zoom(0.5), Z: () => wave.zoom(2),
     '[': () => setEdge('a'), ']': () => setEdge('b'), '-': () => setSpeed(song!.speed - 5), '=': () => setSpeed(song!.speed + 5), '+': () => setSpeed(song!.speed + 5),
   };
   if (!keys[e.key] || (el.matches('[type=range]') && /^(Arrow|Home)/.test(e.key))) return;
@@ -1097,6 +1157,7 @@ addEventListener('drop', e => {
   dragDepth = 0; document.body.classList.remove('dragging');
   const file = e.dataTransfer?.files[0];
   if (!file || document.querySelector('dialog[open]')) return;
+  if (/\.lrc$/i.test(file.name)) { if (song) void file.text().then(t => setLyrics(parseLyrics(t))); else notify('Open the song first, then drop its lyrics.'); return; }
   if (!/\.(gp\w?|gpx|xml|musicxml|mxl|txt|tab)$/i.test(file.name)) void openAny(file);
   else if (song) void openTabFile(file);
   else notify('Open the song first, then drop its tab.');

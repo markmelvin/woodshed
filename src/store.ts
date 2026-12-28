@@ -1,3 +1,4 @@
+import type { LyricLine } from './lyrics';
 import type { Repeat, Replay } from './tabs/repeats';
 import type { Loop, Pin, Trainer } from './timeline';
 
@@ -17,6 +18,7 @@ export interface Song {
   tabs: TabDoc[];
   /** The part being worked on: one of `tabs`, or null when there are none. */
   tab: TabDoc | null;
+  lyrics?: LyricLine[];
   /** The same in every shared copy of a song, so an update can be recognised. */
   origin?: string;
   /** Shared without its audio, and still waiting for a copy; holds the sender's fingerprint, if any. */

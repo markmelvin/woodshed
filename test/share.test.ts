@@ -30,6 +30,7 @@ describe('matchRecordings', () => {
 
 const TAB = Array(6).fill('e|--0--2--3--5--|').join('\n');
 const song = () => newSong({ id: 'x', origin: 'o1', title: 'Ünï "song"', kind: 'file', speed: 80, semitones: -2, loop: { a: 1, b: 2 }, sections: [{ a: 3, b: 5, name: 'Solo' }],
+  lyrics: [{ t: 2, text: 'First' }, { t: null, text: 'Second' }],
   tab: { kind: 'text', name: 'Pasted tab', data: TAB, track: -1, pins: [{ t: 1, s: 0 }, { t: 9, s: 0.5, auto: 'unsure' }], repeats: [{ from: 0, to: 0, times: 2 }], replays: [] } });
 
 describe('song files', () => {
@@ -61,6 +62,6 @@ describe('song files', () => {
   });
   it('move onto another recording', () => {
     const s = song(); retime(s, { k: 1, offset: -1.5 });
-    expect([s.loop, s.sections[0].a, s.tab!.pins.map(p => p.t)]).toEqual([{ a: 0, b: 0.5 }, 1.5, [-0.5, 7.5]]);
+    expect([s.loop, s.sections[0].a, s.tab!.pins.map(p => p.t), s.lyrics!.map(l => l.t)]).toEqual([{ a: 0, b: 0.5 }, 1.5, [-0.5, 7.5], [0.5, null]]);
   });
 });

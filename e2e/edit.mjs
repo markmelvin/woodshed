@@ -12,7 +12,7 @@ try {
   await page.fill('#tab-text', TEXT.replace('B|--------------|', 'B|--------------| x2')); await page.click('#tab-paste'); await wait(300);
   // Riff twice, then the verse: 10 s each, so the riff's notes start at 0, 2.5, 5 and 7.5 s.
   await page.click('#edit'); await page.click('#zoom-all'); await wait(200);
-  const box = await page.locator('.strip').boundingBox(), place = (t, r) => page.mouse.click(box.x + box.width * t / 30, box.y + 20 + 21 * (r + 0.5));
+  const box = await page.locator('.strip').boundingBox(), place = async (t, r) => { const b = await page.locator('.strip').boundingBox(); await page.mouse.click(b.x + b.width * t / 30, b.y + 20 + 21 * (r + 0.5)); };
   await place(2.5, 0); check('clicking a note selects it, without jumping', await page.inputValue('#edit-fret') === '2' && await seconds(page) === 0);
   await key('7'); check('typing changes the fret', await row(0, 0) === 'e|--0--7--3--5--|', await row(0, 0));
   await wait(1300); await key('1', '2'); check('two digits make one fret', await row(0, 0) === 'e|--0--12-3--5--|', await row(0, 0));
