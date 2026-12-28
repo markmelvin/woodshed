@@ -45,6 +45,8 @@ export function drawTab(song, { dark = true, gap = 18, font = 'Arial', numbers =
         else { g.beginPath(); g.strokeStyle = ink.stem; g.lineWidth = thin * 1.3; const fy = foot - f * u * 0.4; g.moveTo(x, fy); g.quadraticCurveTo(x + u * 0.45, fy - u * 0.4, x + u * 0.4, fy - u * 0.85); g.stroke(); }
       }
     });
+    // A bracket with a number: `three: [from, to]`, and the notes in it say so by `len` as written.
+    if (bar.three) { const [a, b] = bar.three.map(n => spots[n].x), by = foot + u * 0.85, mid = (a + b) / 2; for (const x of [a, b]) rect(x, by - u * 0.45, thin, u * 0.45 + thin, ink.stem); rect(a, by, mid - a - u * 0.5, thin, ink.stem); rect(mid + u * 0.5, by, b - mid - u * 0.5 + thin, thin, ink.stem); write('3', mid, by + u * 0.25, `${u * 0.7}px ${font}`, ink.stem, 'center'); }
     for (const [n, text] of bar.words ?? []) write(text, spots[n].x, bottom + u * 4.1, `${u}px ${font}`, ink.word, 'center');
   });
   return c;

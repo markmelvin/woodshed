@@ -56,7 +56,9 @@ function findStaves(lines: Line[]): Frame[] {
         if (d > gap + slack) break;
         if (d >= gap - slack && Math.abs(lines[k].x0 - first.x0) <= gap * 2) run.push(lines[k]);
       }
-      if (run.length >= 4) found.push({ run, gap });
+      // Staves evenly down a page offer one string each, but a real staff has no other strings in between.
+      const between = lines.slice(i, lines.indexOf(run.at(-1)!)).some(l => !run.includes(l) && l.length > first.length * 0.6 && Math.abs(l.x0 - first.x0) <= gap * 2);
+      if (run.length >= 4 && !between) found.push({ run, gap });
     }
   });
   const taken: Frame[] = [];
@@ -169,14 +171,16 @@ function stemFoot(staves: { s: Frame; strokes: Upstroke[]; notes: PicNote[] }[])
 }
 interface Stem { x: number; /** in whole notes */ length: number }
 /** Brackets with a number under the stems: so many notes in the time of fewer. */
-function tuplets(ink: Ink, s: Frame, end: number): { x0: number; x1: number; share: number }[] {
+function tuplets(ink: Ink, s: Frame, stems: number[], end: number): { x0: number; x1: number; share: number }[] {
   const { width, height } = ink, { gap } = s, out: { x0: number; x1: number; share: number }[] = [];
+  /** A bracket turns up at its ends, right under a stem; the letters of the words below do not. */
+  const tick = (x: number, y: number) => stems.some(f => Math.abs(f - x) < gap * 0.25) && [0.12, 0.2, 0.28].every(d => { for (let c = Math.max(0, x - 2); c <= Math.min(width - 1, x + 2); c++) if (ink.ink[Math.round(y - gap * d) * width + c] > 0.2) return true; return false; });
   for (let y = Math.round(end + gap * 0.4); y < Math.min(height - 1, end + gap * 1.6); y++) {
     const runs: { x0: number; x1: number }[] = [];
     for (let x = s.x0, from = x; x <= Math.min(width, s.x1 + 2); x++) { if (x < width && x < s.x1 + 2 && ink.ink[y * width + x] > 0.2) continue; if (x - from >= gap * 0.4) runs.push({ x0: from, x1: x }); from = x + 1; }
     runs.slice(1).forEach((b, i) => {
       const a = runs[i], room = b.x0 - a.x1, centre = (a.x1 + b.x0) / 2;
-      if (room < gap * 0.35 || room > gap * 1.8 || Math.abs(centre - (a.x0 + b.x1) / 2) > gap * 0.4 || out.some(o => a.x0 < o.x1 && b.x1 > o.x0)) return;
+      if (room < gap * 0.35 || room > gap * 1.8 || Math.abs(centre - (a.x0 + b.x1) / 2) > gap * 0.4 || out.some(o => a.x0 < o.x1 && b.x1 > o.x0) || !tick(a.x0, y) || !tick(b.x1 - 1, y)) return;
       const digit = blobs(ink, { x: a.x1 + 1, y: Math.round(y - gap * 0.55), w: room - 2, h: Math.round(gap * 1.1) }, 0.2).filter(c => c.h > gap * 0.3 && c.h < gap * 0.9);
       if (digit.length !== 1) return;
       const r = recognise(ink, digit[0], digits!.filter(t => '35679'.includes(t.char)));
@@ -188,8 +192,9 @@ function tuplets(ink: Ink, s: Frame, end: number): { x0: number; x1: number; sha
 /** Note lengths from stems with their beams, flags and dots. */
 function readRhythm(ink: Ink, s: Frame, strokes: Upstroke[], { foot, peak }: { foot: number; peak: number }): Stem[] {
   const { width } = ink, { gap } = s, end = Math.round(s.lines.at(-1)! + foot * gap), at = (x: number, y: number) => (x < 0 || x >= width ? 0 : ink.ink[y * width + x]);
-  const groups = tuplets(ink, s, end);
-  return strokes.filter(f => Math.abs(f.y1 - end) <= Math.max(2, gap * 0.13) && f.peak > peak * 0.6).map(f => {
+  const own = strokes.filter(f => Math.abs(f.y1 - end) <= Math.max(2, gap * 0.13) && f.peak > peak * 0.6);
+  const groups = tuplets(ink, s, own.map(f => f.x), end);
+  return own.map(f => {
     /** Strokes of some thickness crossed on the way down at `x`. */
     const across = (x: number, thick: number, level = 0.25) => { let n = 0; for (let y = f.y0, from = y; y <= f.y1 + 1; y++) { if (y <= f.y1 && at(x, y) > level) continue; if (y - from >= thick) n++; from = y + 1; } return n; };
     // Beams run on to the next stem, flags do not.

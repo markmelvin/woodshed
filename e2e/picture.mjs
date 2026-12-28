@@ -54,6 +54,14 @@ try {
   await page.setViewportSize({ width: 390, height: 800 }); await wait(150); check('fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById('picture').scrollWidth <= document.getElementById('picture').clientWidth)); await shot(page, 'picture-phone'); await page.setViewportSize({ width: 1360, height: 900 });
   await page.click('#pic-use'); await page.waitForFunction(() => document.querySelectorAll('.part').length === 2); await wait(300);
   const bass = await read(); check('a pasted picture becomes another part', bass === '3/3 5/3 7/2 9/2 12/1 10/3 14/0' && await page.inputValue('#part-name') === 'Bass', bass);
+  // A long page: its lines of tab are evenly spaced, so that one string of each could pass for a staff.
+  await page.click('#part-add');
+  const walk = i => ({ beats: beats(...[0, 2, 4, 5].map(f => e({ 3: f })), ...[7, 5, 4, i % 10].map(f => e({ 2: f }))), words: [[0, 'There'], [2, 'Till'], [4, 'Then']] });
+  const last = { three: [2, 4], beats: beats([4, { 3: 1 }], [4, { 3: 3 }], e({ 2: 5 }), e({ 2: 7 }), e({ 2: 8 }), [4, { 1: 9 }]) };
+  const long = await draw({ strings: 4, names: ['G', 'D', 'A', 'E'], bars: [...Array.from({ length: 15 }, (_, i) => walk(i)), last] }, { gap: 18, perLine: 2 });
+  await page.setInputFiles('#tab-pics', file('long.png', long)); await ready();
+  const count = `${await page.textContent('#pic-state')} ${await page.textContent('#pic-doubts')}`; check('a long page is read to the end, triplet and all', count.startsWith('Found 126 notes in 16 bars') && await page.locator('#pic-doubts li').count() === 0, count);
+  await page.click('#pic-use'); await page.waitForFunction(() => document.querySelectorAll('.part').length === 3);
   check('no page errors', !errors.length, errors.join(' | '));
 } catch (err) { check('run completed', false, err.message); await shot(page, 'crash-picture'); }
 await browser.close(); server.close(); finish();
