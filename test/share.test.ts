@@ -45,7 +45,7 @@ describe('song files', () => {
     expect((await unpack(await pack(score, null, null))).song.tab).toEqual(score.tab);
   });
   it('carry several parts and which one was open', async () => {
-    const s = song(), bass = { ...s.tab!, part: 'Bass', heard: true, own: true, shift: -1, data: Array(4).fill('G|--0--2--3--5--|').join('\n') };
+    const s = song(), bass = { ...s.tab!, part: 'Bass', heard: true, own: true, chords: true, shift: -1, data: Array(4).fill('G|--0--2--3--5--|').join('\n') };
     s.tabs = [{ ...s.tab!, part: 'Guitar' }, { kind: 'score', name: 'b.gp', data: new Uint8Array([1, 2]), track: 1, pins: [] }, bass]; s.tab = bass;
     const out = (await unpack(await pack(s, null, null))).song;
     expect(out.tabs).toEqual(s.tabs); expect(out.tab).toBe(out.tabs[2]);

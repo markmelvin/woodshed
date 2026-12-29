@@ -80,7 +80,7 @@ function readTab(t: Loose, files: Record<string, Uint8Array>, file: string): Tab
   const doc: TabDoc = { kind, name: text(t.name) || 'Shared tab', data: kind === 'text' ? strFromU8(files[`${file}.txt`]) : files[`${file}.bin`], track: Math.round(number(t.track, -1, 1000, -1)), pins };
   if (typeof t.part === 'string') doc.part = text(t.part, 60);
   if (typeof t.shift === 'number') doc.shift = Math.round(number(t.shift, -12, 12, 0));
-  for (const flag of ['own', 'heard', 'folded', 'sung'] as const) if (t[flag] === true) doc[flag] = true;
+  for (const flag of ['own', 'heard', 'folded', 'chords', 'sung'] as const) if (t[flag] === true) doc[flag] = true;
   if (kind === 'text' && Array.isArray(t.repeats) && Array.isArray(t.replays)) {
     const systems = parseTextTab(doc.data as string).filter(b => b.kind === 'system').length;
     const range = (r: Loose) => ({ from: whole(r.from), to: whole(r.to), times: whole(r.times, 16) });

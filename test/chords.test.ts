@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { chordName, chordNames } from '../src/tabs/chords';
+import { TabLine } from '../src/tabs/line';
+import { parseTextTab } from '../src/tabs/textparse';
+
+const line = (text: string) => { const blocks = parseTextTab(text); return new TabLine(blocks, blocks.filter(b => b.kind === 'system').map((_, system) => ({ system, via: -1 })) as never, new Map(), []); };
+const names = (text: string) => chordNames(line(text)).map(c => c.name + (c.again ? '*' : '')).join(' ');
+/** Frets from the low string up, as chords are usually written, in standard tuning. */
+const shape = (frets: string) => chordName([...frets].flatMap((f, i) => (f === 'x' ? [] : [[40, 45, 50, 55, 59, 64][i] + Number(f)])));
+
+describe('chordName', () => {
+  it('knows the everyday shapes', () => {
+    const known: Record<string, string> = { x32010: 'C', '022000': 'Em', '320003': 'G', x02210: 'Am', xx0232: 'D', '133211': 'F', '020100': 'E7', x02010: 'Am7', x32000: 'Cmaj7', xx0233: 'Dsus4', xx0230: 'Dsus2',
+      '577xxx': 'A5', x13331: 'Bb', x46654: 'C#m', '466444': 'G#m', '466544': 'Ab', x32030: 'Cadd9', xx0101: 'Ddim7', x7678x: 'E7#9', x32310: 'C7', x35343: 'Cm7' };
+    for (const [frets, name] of Object.entries(known)) expect(`${frets} ${shape(frets)}`).toBe(`${frets} ${name}`);
+  });
+  it('writes another lowest note after a slash', () => { expect([shape('332010'), shape('200232'), shape('x33211')]).toEqual(['C/G', 'D/F#', 'F/C']); });
+  it('leaves out pairs, octaves and clusters', () => { expect([chordName([40, 47]), chordName([40, 52, 64]), chordName([40, 41, 42]), chordName([])]).toEqual([null, null, null, null]); });
+  it('names every chord the same in every key', () => {
+    for (let k = 0; k < 12; k++) { expect(chordName([40 + k, 44 + k, 47 + k])).toMatch(/^[A-G][#b]?$/); expect(chordName([40 + k, 43 + k, 47 + k])).toMatch(/^[A-G][#b]?m$/); }
+  });
+});
+
+describe('chordNames', () => {
+  const tab = (rows: string[], tuning = 'eBGDAE') => rows.map((r, i) => `${tuning.match(/[A-Ga-g][#b]?/g)![i]}|${r}`).join('\n');
+  it('names a chord when it changes and again in each bar', () => {
+    expect(names(tab(['-0---0---3---|-3---------|', '-1---1---0---|-0---------|', '-0---0---0---|-0---------|', '-2---2---0---|-0---------|', '-3---3---2---|-2---------|', '---------3---|-3---------|']))).toBe('C G G*');
+  });
+  it('lines up two-digit frets, and ignores muted strings and single notes', () => {
+    expect(names(tab(['--------------|', '--------------|', '--9----x---5--|', '--9----x------|', '--7----x------|', '--------------|']))).toBe('E5');
+    expect(names(tab(['--------------|', '-10-----------|', '-10-----------|', '-10-----------|', '--8-----------|', '--------------|']))).toBe('F');
+  });
+  it('goes by the tuning, and by the way it is spelled', () => {
+    const rows = ['-0-------|', '-1-------|', '-0-------|', '-2-------|', '-3-------|', '---------|'];
+    expect([names(tab(rows, 'D#A#F#C#G#D#')), names(tab(rows, 'EbBbGbDbAbEb')), names(tab(rows))]).toEqual(['B', 'B', 'C']);
+    const f = ['-1-------|', '-1-------|', '-2-------|', '-3-------|', '-3-------|', '-1-------|'];
+    expect([names(tab(f, 'D#A#F#C#G#D#')), names(tab(f, 'EbBbGbDbAbEb'))]).toEqual(['E', 'E']);
+    const g = f.map(r => r.replace(/\d/, d => String(Number(d) + 2)));
+    expect([names(tab(g, 'D#A#F#C#G#D#')), names(tab(g, 'EbBbGbDbAbEb'))]).toEqual(['F#', 'Gb']);
+  });
+  it('spells by the key when the strings do not say', () => {
+    const power = (frets: number[]) => { const row = (f: (n: number) => number) => frets.map(n => `-${f(n)}--`).join('') + '|'; const none = '-'.repeat(4 * frets.length) + '|'; return names(tab([none, none, row(n => n + 2), row(n => n + 2), row(n => n), none])); };
+    expect([power([4, 0, 2, 7]), power([4, 6, 1, 3])]).toEqual(['C#5 A5 B5 E5', 'Db5 Eb5 Bb5 C5']);
+  });
+  it('counts notes that ring on under a new one, but not a chord that only rings', () => {
+    expect(names(tab(['---------------|', '---------------|', '--2----(2)-----|', '--2----(2)-----|', '--0----(0)-----|', '---------------|']))).toBe('A5');
+    expect(names(tab(['---------------|', '--2-----3------|', '--2----(2)-----|', '--2----(2)-----|', '--0-----0------|', '---------------|'])).split(' ')[0]).toBe('A');
+  });
+});

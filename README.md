@@ -8,6 +8,7 @@ Practise guitar and bass parts in the browser: **https://markmelvin.github.io/wo
 - **Follow a tab** (Guitar Pro, MusicXML or pasted text) synced to the recording at any speed, and optionally hear its notes.
 - **Read tab from pictures**: screenshots become a tab you can edit, with its rhythm and lyrics.
 - **Auto-align** a tab with the recording, and **edit** text tabs where they are wrong.
+- **Chord names** above any part, worked out from the tab.
 - **Stack parts**: guitar, bass and more under one song, all scrolling together.
 - **Lyrics** on the same timeline.
 - **Share** a song with its synced tabs and lyrics as one file.
@@ -72,6 +73,10 @@ On the waveform: click to jump, drag to loop, drag a loop edge to adjust it, scr
 *Add part* brings in another tab under the first. Every part scrolls with the song; click one, or its name, to make it the one that the controls below work on. *Hear* plays a part's notes along with the song, and *Hide* folds it away.
 
 Parts with the same number of bars are taken to belong together and share their sync points: line one up and the others follow, and auto-align listens for all of them at once. Untick *Same timing* to sync a part on its own. Parts with a different number of bars always keep their own timing. A Guitar Pro file can be one of the parts, but shows as a score below the controls only while it is selected.
+
+## Chord names
+
+Tick *Chord names* (or press *Chords* beside a part's name) to show them above that part. A name appears when three or more notes are struck together and make a chord with a common name, power chords with a doubled note included. It is repeated in each bar, or as often as fits. When the lowest note is not the root it follows a slash, as in C/G. Notes picked one after another are not named, and neither are chords that match nothing known. Names follow the tab's own tuning, as written beside its strings, and use sharps or flats as those do, or else as the song's key does. This works for text tabs and tabs from pictures, not Guitar Pro scores.
 
 ## Lyrics
 

@@ -1,9 +1,10 @@
 import type { Pin, TimeMap } from '../timeline';
 import type { Waveform } from '../waveform';
+import { chordNames, type ChordName } from './chords';
 import type { LineNote, TabLine } from './line';
 
-/** The band with section names, then a row of bar numbers down to TOP. */
-const BAND = 17, TOP = 28, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8', DOUBT = '#f0936b';
+/** The band with section names, then a row of bar numbers down to TOP. Chord names, if wanted, take another row under those. */
+const BAND = 17, TOP = 28, CHORDS = 19, ROW = 21, BOTTOM = 8, GUTTER = 24, PIN = '#8fb8e8', DOUBT = '#f0936b';
 const colour = (p: Pin) => (p.auto === 'unsure' ? DOUBT : PIN);
 
 /** A place in the tab: a string, and a column of the line played at a step. */
@@ -33,6 +34,9 @@ export class TabStrip {
   /** Sync points, in the tab's own units. */
   pins: Pin[] = [];
   private line: TabLine | null = null;
+  /** Names shown above the strings, or null when they are switched off. */
+  private chords: ChordName[] | null = null;
+  private get top(): number { return this.chords ? TOP + CHORDS : TOP; }
   private map: TimeMap | null = null;
   private held: { note: Grip; x: number; offset: number; moved: boolean } | null = null;
   private readonly g: CanvasRenderingContext2D;
@@ -86,9 +90,10 @@ export class TabStrip {
   destroy(): void { this.gone.abort(); this.canvas.remove(); }
   private end(commit: boolean): void { this.held = null; this.wave.held = false; this.wave.guide = null; this.canvas.style.cursor = ''; this.ondrop(commit); }
 
-  show(line: TabLine | null): void {
+  show(line: TabLine | null, chords = false): void {
     this.line = line;
-    if (line) this.canvas.style.height = `${TOP + line.rows * ROW + BOTTOM}px`;
+    this.chords = line && chords ? chordNames(line) : null;
+    if (line) this.canvas.style.height = `${this.top + line.rows * ROW + BOTTOM}px`;
   }
   setMap(map: TimeMap, pins: Pin[]): void { this.map = map; this.pins = pins; }
   get width(): number { return this.canvas.clientWidth; }
@@ -101,7 +106,7 @@ export class TabStrip {
   private near(n: Grip): number { return n.pin ? 1e-6 : this.line!.column(n.s) * 1.3; }
   private pinned(n: Grip): Pin | undefined { const near = this.near(n); return this.pins.find(p => Math.abs(p.s - n.s) <= near); }
   private x(n: { at: number }): number { return this.wave.x(this.map!.toAudio(n.at)); }
-  private y(n: { row: number; rows: number }): number { return TOP + ROW * (n.row + 0.5 + (this.line!.rows - n.rows) / 2); }
+  private y(n: { row: number; rows: number }): number { return this.top + ROW * (n.row + 0.5 + (this.line!.rows - n.rows) / 2); }
   private readable(): boolean {
     const { a, b } = this.wave.range;
     return this.line!.spacing() / this.map!.slopeAt((a + b) / 2) / (b - a) * this.canvas.clientWidth >= 7;
@@ -127,18 +132,35 @@ export class TabStrip {
   /** The place to edit nearest to a point: in line with a note close by, or else any column. */
   private cellAt(x: number, y: number): Cursor | null {
     const l = this.line;
-    if (!l || !this.map || !this.wave.duration || y < TOP - 2 || !this.readable()) return null;
+    if (!l || !this.map || !this.wave.duration || y < this.top - 2 || !this.readable()) return null;
     const at = this.map.toTab(this.wave.time(x));
     if (at < -0.05 || at > l.total + 0.05) return null;
     const hit = this.noteAt(x, y);
     if (hit) return { step: hit.step, row: hit.row, col: hit.col };
     const near = this.visible(l.notes).map(n => ({ n, d: Math.abs(this.x(n) - x) })).reduce<{ n: LineNote; d: number } | null>((a, b) => (a && a.d <= b.d ? a : b), null);
     const { step, col } = near && near.d < 8 ? near.n : l.spot(at), rows = l.rowsAt(step);
-    return { step, col, row: Math.min(rows - 1, Math.max(0, Math.round((y - TOP) / ROW - 0.5 - (l.rows - rows) / 2))) };
+    return { step, col, row: Math.min(rows - 1, Math.max(0, Math.round((y - this.top) / ROW - 0.5 - (l.rows - rows) / 2))) };
   }
   private visible(list: LineNote[]): LineNote[] {
     const { a, b } = this.wave.range, pad = (b - a) * 0.02, l = this.line!;
     return list.slice(l.indexAt(this.map!.toTab(a - pad), list), l.indexAt(this.map!.toTab(b + pad), list));
+  }
+
+  /** Where names would run into each other, a new chord wins over one that is only named again. Worked out over the whole song, so that names do not come and go while it scrolls. */
+  private drawChords(chords: ChordName[], tab: number, left: number, w: number): void {
+    const { g } = this, shown: { c: ChordName; x: number; end: number }[] = [];
+    g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'left';
+    for (const c of chords) {
+      const x = this.x(c) - 5;
+      while (shown.length && shown.at(-1)!.c.again && !c.again && shown.at(-1)!.end > x) shown.pop();
+      if (!shown.length || shown.at(-1)!.end <= x) shown.push({ c, x, end: x + g.measureText(c.name).width + 7 });
+    }
+    const now = chords.findLast(c => c.at <= tab + 0.002)?.name, current = shown.findLast(s => s.c.at <= tab + 0.002);
+    for (const s of shown) {
+      if (s.end < left || s.x > w) continue;
+      g.fillStyle = s === current && s.c.name === now ? '#e0a526' : '#f3d9a0';
+      g.fillText(s.c.name, s.x, TOP + CHORDS / 2);
+    }
   }
 
   draw(pos: number): void {
@@ -169,14 +191,15 @@ export class TabStrip {
     g.fillStyle = '#55635b';
     const shown = this.visible(line.notes);
     if (readable) {
-      for (let r = 0; r < line.rows; r++) g.fillRect(from, Math.round(TOP + ROW * (r + 0.5)), to - from, 1);
+      for (let r = 0; r < line.rows; r++) g.fillRect(from, Math.round(this.top + ROW * (r + 0.5)), to - from, 1);
       g.fillStyle = '#7c8b82';
-      for (const at of [...line.bars, line.total]) { const x = this.x({ at }); if (x > -2 && x < w + 2) g.fillRect(Math.round(x) - 7, TOP + ROW / 2, 1, (line.rows - 1) * ROW + 1); }
+      for (const at of [...line.bars, line.total]) { const x = this.x({ at }); if (x > -2 && x < w + 2) g.fillRect(Math.round(x) - 7, this.top + ROW / 2, 1, (line.rows - 1) * ROW + 1); }
     }
     // Bar numbers, as many as there is room for.
     const near = line.bars.map((at, i) => ({ n: i + 1, x: this.x({ at }) })), pitch = (this.x({ at: line.total }) - this.x({ at: 0 })) / near.length, every = [1, 2, 4, 8, 16, 32].find(k => k * pitch >= 30) ?? 64;
     font(10, 500); g.fillStyle = '#8fa097';
     for (const { n, x } of near) if ((n - 1) % every === 0 && x > (readable ? GUTTER : 0) && x < w) g.fillText(String(n), Math.round(x) - (readable ? 5 : -3), BAND + 7);
+    if (this.chords) this.drawChords(this.chords, map.toTab(pos), readable ? GUTTER : 0, w);
     const now = line.notes[line.indexAt(map.toTab(pos) + 0.002) - 1]?.at ?? -1;
     if (!readable) {
       for (const n of shown) { g.fillStyle = n.at <= now ? '#6fae90' : '#a9b5ae'; g.fillRect(this.x(n) - 0.75, this.y(n) - 2, 1.5, 4); }
@@ -216,7 +239,7 @@ export class TabStrip {
     if (readable && line.names.some(Boolean)) {
       g.fillStyle = 'rgba(29,36,32,.92)'; g.fillRect(0, BAND, GUTTER, h);
       font(12); g.textAlign = 'center'; g.fillStyle = '#a9b5ae';
-      line.names.forEach((n, r) => g.fillText(n, GUTTER / 2, TOP + ROW * (r + 0.5) + 0.5));
+      line.names.forEach((n, r) => g.fillText(n, GUTTER / 2, this.top + ROW * (r + 0.5) + 0.5));
     }
   }
 }

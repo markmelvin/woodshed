@@ -7,6 +7,7 @@ export interface TabDoc { kind: 'score' | 'text'; name: string; data: Uint8Array
   /** Keeps its own timing even when another part has the same bars. */ own?: boolean;
   /** Its notes are played along. */ heard?: boolean;
   /** Folded away on the timeline. */ folded?: boolean;
+  /** Chord names are shown above it. */ chords?: boolean;
   /** The bars that lyrics give are bars of this part. */ sung?: boolean;
   /** Semitones the recording sounds above the tab, found by auto-align. */ shift?: number }
 export interface Section extends Loop { name: string }

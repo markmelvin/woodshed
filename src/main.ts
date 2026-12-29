@@ -549,9 +549,11 @@ function renderParts(): void {
     name.className = 'part-name';
     const hear = button('Hear', () => setHeard(x, !x.doc.heard), 'Play this part’s notes along with the song'), fold = button(x.doc.folded ? 'Show' : 'Hide', () => { x.doc.folded = !x.doc.folded; renderParts(); save(); });
     hear.setAttribute('aria-pressed', String(!!x.doc.heard)); hear.setAttribute('aria-label', `Hear ${partName(x)}`); fold.setAttribute('aria-label', `${fold.textContent} ${partName(x)}`);
+    const chords = button('Chords', () => setChords(x, !x.doc.chords), 'Show chord names above this part');
+    chords.setAttribute('aria-pressed', String(!!x.doc.chords)); chords.setAttribute('aria-label', `Chord names for ${partName(x)}`); chords.hidden = !x.view?.line || !!x.doc.folded;
     hear.hidden = !x.view; fold.hidden = !x.view?.line;
     const note = document.createElement('span'); note.textContent = x.doc.kind === 'score' ? 'score, shown below while it is selected' : '';
-    head.replaceChildren(name, note, hear, fold);
+    head.replaceChildren(name, note, chords, hear, fold);
     head.hidden = parts.length < 2;
   }
   renderHint();
@@ -566,6 +568,7 @@ function renderParts(): void {
   for (const id of ['original', 'tap', 'edit']) $(id).hidden = !line;
   $('align').hidden = !songAudio;
   input('guide').checked = !!p.doc.heard;
+  $('chords-wrap').hidden = !line; input('chords').checked = !!p.doc.chords;
   $('tab-scroll').hidden = !!line && $('original').getAttribute('aria-pressed') !== 'true';
   const others = parts.filter(x => x !== p && x.view?.line);
   $('same-wrap').hidden = !others.some(x => sameBars(p, x));
@@ -576,6 +579,7 @@ function renderParts(): void {
     : 'Play the song. When you hear a note you can spot in the tab, pause there and click that note. Do it once near the start and once near the end; add more wherever the band drifts.';
 }
 function setHeard(p: Part, on: boolean): void { p.doc.heard = on; quiet(); renderParts(); save(); }
+function setChords(p: Part, on: boolean): void { p.doc.chords = on; p.strip.show(p.view?.line ?? null, on); renderParts(); save(); }
 function showOriginal(on: boolean): void {
   $('original').setAttribute('aria-pressed', String(on));
   if (!tab?.line) return;
@@ -596,7 +600,7 @@ function remount(p: Part): void {
   }
   const show = () => {
     drawn = view.line;
-    p.strip.show(view.line);
+    p.strip.show(view.line, doc.chords);
     const l = view.line, open = openStrings(l.names), end = new Map<number, number>();
     p.notes = l.notes.filter(n => !n.held).reverse().flatMap(n => {
       const until = end.get(n.row) ?? l.total, fret = digits(n.text);
@@ -1209,6 +1213,7 @@ click('edit-play', () => { const c = strip.cursor; if (c && tab?.line && player)
 click('tap', tapBar);
 click('original', () => showOriginal($('original').getAttribute('aria-pressed') !== 'true'));
 input('guide').onchange = () => { if (active) setHeard(active, input('guide').checked); };
+input('chords').onchange = () => { if (active) setChords(active, input('chords').checked); };
 input('guide-vol').value = String(guideVolume);
 input('guide-vol').oninput = () => { guideVolume = Number(input('guide-vol').value); for (const p of parts) p.guide.volume = guideVolume; };
 
