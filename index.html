@@ -122,7 +122,7 @@
         <div class="row"><button id="tab-paste" class="primary">Paste tab</button><button id="add-cancel" hidden>Cancel</button></div>
         <p class="hint">On the tab’s page, press Ctrl A then Ctrl C to copy everything, then press this. Woodshed picks out the tab and leaves the rest.</p>
         <label class="drop small"><input id="tab-file" type="file" accept=".gp,.gpx,.gp3,.gp4,.gp5,.xml,.musicxml,.mxl,.txt,.tab"><strong>Open a tab file</strong><span>Guitar Pro, MusicXML or text. Dropping it on the page works too.</span></label>
-        <label class="drop small"><input id="tab-pics" type="file" accept="image/*" multiple><strong>Read pictures of a tab</strong><span>Screenshots of tab from your screen become a tab you can edit, lyrics included. You can also paste one with Ctrl V.</span></label>
+        <label class="drop small"><input id="tab-pics" type="file" accept="image/*,.pdf" multiple><strong>Read pictures or a PDF of a tab</strong><span>Screenshots of tab from your screen, or a PDF of one part, become a tab you can edit, lyrics included. You can also paste one with Ctrl V.</span></label>
         <textarea id="tab-text" rows="5" placeholder="…or type or paste a text tab here&#10;e|-----0-2-|&#10;B|---3-----|" spellcheck="false"></textarea>
       </div>
     </div>
@@ -169,7 +169,7 @@
 </dialog>
 
 <dialog id="picture" class="wide">
-  <h2>Tab from pictures</h2>
+  <h2>Tab from pictures or a PDF</h2>
   <p>Woodshed reads the notes, rhythm and words on this device. The pictures are not uploaded or kept.</p>
   <p id="pic-state" role="status"></p>
   <p class="error" id="pic-error" role="alert"></p>
@@ -177,7 +177,7 @@
   <p class="hint" id="pic-how" hidden>Under each line of the picture is what was read from it. Orange marks anything unsure. You can change any note afterwards with Edit tab.</p>
   <div id="pic-check" tabindex="0" aria-label="The pictures with what was read from them" hidden></div>
   <label id="pic-words" hidden><input id="pic-lyrics" type="checkbox"> <span id="pic-lyrics-label"></span></label>
-  <div class="row"><button id="pic-use" class="primary" disabled>Use this tab</button><label class="filepick">Add another picture<input id="pic-more" type="file" accept="image/*" multiple></label><form method="dialog"><button>Cancel</button></form></div>
+  <div class="row"><button id="pic-use" class="primary" disabled>Use this tab</button><label class="filepick">Add another picture<input id="pic-more" type="file" accept="image/*,.pdf" multiple></label><form method="dialog"><button>Cancel</button></form></div>
 </dialog>
 
 <dialog id="need">

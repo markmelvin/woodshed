@@ -276,10 +276,16 @@ export function pixelsOf(picture: Picture, scale: number): Pixels {
   g.imageSmoothingQuality = 'high'; g.drawImage(picture, 0, 0, canvas.width, canvas.height);
   return g.getImageData(0, 0, canvas.width, canvas.height);
 }
+/** How much larger the picture should be to read it well. */
+const scaleFor = (picture: Picture, pixels: Pixels): number => {
+  const gaps = findStaves(longLines(toInk(pixels))).map(s => s.gap).sort((a, b) => a - b), gap = gaps[gaps.length >> 1] ?? WORKING_GAP;
+  const wanted = gap > WORKING_GAP * 0.9 && gap < WORKING_GAP * 1.6 ? 1 : WORKING_GAP / gap;
+  return Math.min(wanted, Math.sqrt(60e6 / (picture.width * picture.height)));
+};
+export const bestScale = (picture: Picture): number => scaleFor(picture, pixelsOf(picture, 1));
 /** All positions in the result are in pixels of the picture times `scale`. */
 export function readPicture(picture: Picture): Reading & { scale: number } {
-  const first = pixelsOf(picture, 1), gaps = findStaves(longLines(toInk(first))).map(s => s.gap).sort((a, b) => a - b), gap = gaps[gaps.length >> 1] ?? WORKING_GAP;
-  const wanted = gap > WORKING_GAP * 0.9 && gap < WORKING_GAP * 1.6 ? 1 : WORKING_GAP / gap, scale = Math.min(wanted, Math.sqrt(60e6 / (picture.width * picture.height)));
+  const first = pixelsOf(picture, 1), scale = scaleFor(picture, first);
   return { ...readPixels(scale === 1 ? first : pixelsOf(picture, scale)), scale };
 }
 function readPixels(pixels: Pixels): Reading {

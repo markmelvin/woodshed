@@ -1103,9 +1103,10 @@ click('rt-share', () => retuneStep('capture'));
 input('tab-query').oninput = renderLinks;
 $('tab-inst').onchange = renderLinks;
 // ---------- tab from pictures ----------
-const isPicture = (f: File) => f.type.startsWith('image/');
+const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const isPicture = (f: File) => f.type.startsWith('image/') || isPdf(f);
 let pages: ReadPage[] = [], reading = 0, assembled: Assembled | null = null;
-/** Reads pictures one after another and shows what came out, to be checked before it is used. */
+/** Reads pictures and the pages of PDFs one after another and shows what came out, to be checked before it is used. */
 async function readPictures(files: File[]): Promise<void> {
   if (!files.length || !song) return;
   const box = $<HTMLDialogElement>('picture'), out = $('pic-state'), mine = box.open ? reading : ++reading, first = pages.length;
@@ -1113,11 +1114,26 @@ async function readPictures(files: File[]): Promise<void> {
   if (!box.open) { $('pic-error').textContent = ''; box.showModal(); }
   $('pic-error').textContent = ''; $<HTMLButtonElement>('pic-use').disabled = true;
   try {
-    const { readPage } = await import('./picture/pages');
+    const { readPage, NoTab } = await import('./picture/pages');
     for (const [i, file] of files.entries()) {
       const which = files.length > 1 ? ` ${i + 1} of ${files.length}` : '';
       out.textContent = `Reading picture${which}…`;
       await new Promise(r => setTimeout(r, 30)); // lets that show first
+      if (isPdf(file)) {
+        const { pdfPages } = await import('./picture/pdf'), empty: number[] = [], had = pages.length;
+        for await (const { picture, number, count } of pdfPages(file)) {
+          if (mine !== reading) { picture?.close(); return; }
+          const where = `page ${number} of ${count}`;
+          out.textContent = `Reading ${where}…`; await new Promise(r => setTimeout(r, 30));
+          // Covers and the like have no tab on them.
+          const page = picture && await readPage(picture, share => { if (mine === reading) out.textContent = `Reading the words on ${where}… ${Math.round(share * 100)}%`; }).catch(e => { if (e instanceof NoTab) return null; throw e; });
+          if (mine !== reading) { page?.picture.close(); return; }
+          if (page) pages.push(page); else empty.push(number);
+        }
+        if (pages.length === had) throw new Error('No tab was found in that PDF. It should show whole lines of tab, straight and sharp.');
+        if (empty.length) $('pic-error').textContent = `No tab was found on page ${empty.join(', ')}, so ${empty.length > 1 ? 'those were' : 'it was'} left out.`;
+        continue;
+      }
       const page = await readPage(file, share => { if (mine === reading) out.textContent = `Reading the words in picture${which}… ${Math.round(share * 100)}%`; });
       if (mine !== reading) { page.picture.close(); return; }
       pages.push(page);

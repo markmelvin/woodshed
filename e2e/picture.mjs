@@ -62,6 +62,18 @@ try {
   await page.setInputFiles('#tab-pics', file('long.png', long)); await ready();
   const count = `${await page.textContent('#pic-state')} ${await page.textContent('#pic-doubts')}`; check('a long page is read to the end, triplet and all', count.startsWith('Found 126 notes in 16 bars') && await page.locator('#pic-doubts li').count() === 0, count);
   await page.click('#pic-use'); await page.waitForFunction(() => document.querySelectorAll('.part').length === 3);
+  // The same song as a PDF: a cover, then two pages out of order.
+  await page.click('#part-add');
+  const paper = await browser.newPage();
+  await paper.setContent(`<style>@page { margin: 1cm } div { break-after: page } img { width: 100% }</style><div><h1>Made-up song</h1></div><div><img src="data:image/png;base64,${two.toString('base64')}"></div><img src="data:image/png;base64,${one.toString('base64')}">`);
+  const pdf = await paper.pdf({ format: 'Letter', printBackground: true }); await paper.close();
+  await page.setInputFiles('#tab-pics', { name: 'song.pdf', mimeType: 'application/pdf', buffer: pdf }); await ready();
+  const printed = await page.textContent('#pic-state'); check('a PDF is read page by page', printed.startsWith('Found 31 notes in 7 bars'), printed);
+  check('pages without tab are mentioned', (await page.textContent('#pic-error')) === 'No tab was found on page 1, so it was left out.', await page.textContent('#pic-error')); await shot(page, 'pdf');
+  await page.click('#pic-use'); await page.waitForFunction(() => document.querySelectorAll('.part').length === 4); await wait(300);
+  const fromPdf = await read(); check('every note of the PDF is where it was drawn', fromPdf === WANT, fromPdf);
+  await page.click('#part-add'); await page.setInputFiles('#tab-pics', { name: 'broken.pdf', mimeType: '', buffer: Buffer.from('not a pdf') });
+  await page.waitForFunction(() => document.getElementById('pic-error').textContent); check('a broken PDF is refused', (await page.textContent('#pic-error')).startsWith('That PDF could not be opened'), await page.textContent('#pic-error'));
   check('no page errors', !errors.length, errors.join(' | '));
 } catch (err) { check('run completed', false, err.message); await shot(page, 'crash-picture'); }
 await browser.close(); server.close(); finish();

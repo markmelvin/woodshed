@@ -5,11 +5,14 @@ import { readPicture } from './read';
 import { readWords } from './words';
 
 export interface ReadPage extends Page { picture: ImageBitmap; scale: number; /** false when only the words could not be read */ worded: boolean }
-export async function readPage(file: Blob, progress: (share: number) => void): Promise<ReadPage> {
+/** A picture that holds no tab. */
+export class NoTab extends Error {}
+/** @param file a picture that was opened already is closed again if there is no tab in it */
+export async function readPage(file: Blob | ImageBitmap, progress: (share: number) => void): Promise<ReadPage> {
   let picture: ImageBitmap;
-  try { picture = await createImageBitmap(file); } catch { throw new Error('That file is not a picture this browser can open.'); }
+  try { picture = file instanceof ImageBitmap ? file : await createImageBitmap(file); } catch { throw new Error('That file is not a picture this browser can open.'); }
   const reading = readPicture(picture);
-  if (!reading.staves.length) throw new Error('No tab was found in that picture. It should show whole lines of tab, straight and sharp, as a screenshot does.');
+  if (!reading.staves.length) { picture.close(); throw new NoTab('No tab was found in that picture. It should show whole lines of tab, straight and sharp, as a screenshot does.'); }
   try { return { picture, reading, scale: reading.scale, worded: true, ...await readWords(picture, reading, readText, progress) }; }
   catch { return { picture, reading, scale: reading.scale, worded: false, words: [], titles: [] }; }
 }
