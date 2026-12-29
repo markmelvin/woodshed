@@ -1,9 +1,9 @@
-/** Names the chords that a text tab plays: three or more notes struck together that make a chord people have a name for. */
+/** Names the chords that a text tab plays: three or more notes that make a chord people have a name for, struck together or picked from one hand shape. */
 import { openStrings } from '../align';
 import { digits, type LineNote, type TabLine } from './line';
 
 /** `again` = the chord that was already named, struck again in a later bar. */
-export interface ChordName { at: number; name: string; again: boolean }
+export interface ChordName { at: number; name: string; again: boolean; /** worked out from notes picked one after another; its name is in brackets */ guess: boolean }
 
 const SHARPS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'], FLATS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 /** Without a hint from the string names, the spelling most often seen for each root. */
@@ -47,21 +47,73 @@ function keySpelling(keys: number[]): Spelling {
   return every([7, 2, 9, 4, 11, 6]) ? 'sharp key' : every([5, 10, 3, 8, 1]) ? 'flats' : null;
 }
 
-/** The chords along a line of tab. One that is struck over and over is named when it starts, and again in each bar. */
+/** A note that sounds, and the string and fret it is on. */
+interface Picked { at: number; row: number; fret: number; key: number; held: boolean }
+/** Guesses keep to everyday chords: a few picked notes can spell almost any of the rarer ones. */
+const PLAIN = new Set(KINDS.slice(0, KINDS.findIndex(([name]) => name === '9')).map(([name]) => name));
+interface Guess { at: number; name: string; tones: number[] }
+
+/** Notes picked one after another are taken for a chord if one hand could hold them all down: a single fret on each string, and within reach. In a longer pattern a quarter of them may stray, for a tune played over it. The lowest note has to come early, as it does when a chord is picked; in a riff it can come anywhere. */
+function heldShape(notes: Picked[], spelling: Spelling): Guess & { whole: boolean } | null {
+  const rows = new Map<number, Picked[]>();
+  for (const n of notes) rows.set(n.row, [...rows.get(n.row) ?? [], n]);
+  if (new Set(notes.filter(n => !n.held).map(n => n.row)).size < 3) return null;
+  // The fret each string is on most; the earlier one when it is even.
+  const main = [...rows.values()].map(list => list.map(n => ({ n, times: list.filter(m => m.fret === n.fret).length })).reduce((a, b) => (b.times > a.times ? b : a)));
+  const named = (shape: typeof main): Guess & { whole: boolean } | null => {
+    const frets = shape.map(s => s.n.fret).filter(f => f > 0), fit = shape.reduce((sum, s) => sum + s.times, 0) / notes.length;
+    if (shape.length < 3 || fit < (notes.length < 6 ? 1 : 0.75) || (frets.length && Math.max(...frets) - Math.min(...frets) > 4)) return null;
+    const keys = shape.map(s => s.n.key), low = shape.reduce((a, b) => (b.n.key < a.n.key ? b : a)).n, first = notes.findIndex(n => n.row === low.row && n.fret === low.fret);
+    if (first >= notes.length / 2 || (first > 0 && notes[first].at - notes[0].at > 0.26)) return null;
+    const name = chordName(keys, spelling);
+    return name && PLAIN.has(name.replace(/^[A-G][#b]?/, '').replace(/\/[A-G][#b]?$/, '')) ? { at: notes[0].at, name, tones: keys.map(k => k % 12), whole: fit === 1 } : null;
+  };
+  // Or all but one string that is only touched once.
+  return named(main) ?? main.filter(s => s.times === 1).map(s => named(main.filter(x => x !== s))).find(Boolean) ?? null;
+}
+/** The chords picked in a stretch of the line: one for all of it, or else one for each half, down to quarters of a bar. */
+function pickedChords(notes: Picked[], struck: number[], from: number, to: number, spelling: Spelling, depth = 0): Guess[] {
+  const inside = notes.filter(n => n.at >= from - 1e-6 && n.at < to - 1e-6);
+  if (inside.filter(n => !n.held).length < 4) return [];
+  const all = struck.some(at => at >= from - 1e-6 && at < to - 1e-6) ? null : heldShape(inside, spelling);
+  if (all?.whole || depth === 2) return all ? [all] : [];
+  const mid = (from + to) / 2, halves = [[from, mid], [mid, to]].map(([a, b]) => pickedChords(notes, struck, a, b, spelling, depth + 1));
+  // A finger that moved half way through means two chords, if both halves make one and not just another colour of the same.
+  const root = (g: Guess) => /^[A-G][#b]?/.exec(g.name)![0];
+  return all && !(halves.every(h => h.length) && halves.flat().some(g => root(g) !== root(all))) ? [all] : halves.flat();
+}
+
+/** The chords along a line of tab. One that is struck over and over is named when it starts, and again in each bar. Where notes are picked singly, the chord they seem to belong to is given in brackets. */
 export function chordNames(line: TabLine): ChordName[] {
-  const open = new Map<number, number[]>(), out: ChordName[] = [];
+  const open = new Map<number, number[]>(), found: { at: number; name: string | null; tones: number[]; guess: boolean }[] = [];
   const tuning = (rows: number) => open.get(rows) ?? open.set(rows, openStrings(rows === line.rows ? line.names : line.names.slice(0, rows))).get(rows)!;
   const marks = line.names.join(' '), spelling = /[#♯]/.test(marks) ? 'sharps' : /[A-Ga-g][b♭]/.test(marks) ? 'flats' : keySpelling(line.notes.flatMap(n => pitch(n, tuning(n.rows)) ?? []));
-  let last = '', bar = -1;
   for (let i = 0; i < line.notes.length;) {
     // Struck together: in the same column, or under the second digit of "10".
     const first = line.notes[i], end = first.col + digits(first.text).length, group: LineNote[] = [];
     for (; i < line.notes.length; i++) { const n = line.notes[i]; if (n.step !== first.step || n.col >= end || group.some(m => m.row === n.row)) break; group.push(n); }
     if (group.every(n => n.held)) continue;
-    const keys = group.flatMap(n => { const key = pitch(n, tuning(n.rows)); return key === null ? [] : [key]; }), name = chordName(keys, spelling);
-    if (!name) { if (keys.length > 2) last = ''; continue; }
-    const now = line.bars.findLastIndex(b => b <= first.at + 1e-6);
-    if (name !== last || now !== bar) out.push({ at: first.at, name, again: name === last });
+    const keys = group.flatMap(n => pitch(n, tuning(n.rows)) ?? []);
+    if (keys.length > 2) found.push({ at: first.at, name: chordName(keys, spelling), tones: keys.map(k => k % 12), guess: false });
+  }
+  const struck = found.map(c => c.at);
+  const picked = line.notes.flatMap((n): Picked[] => { const key = pitch(n, tuning(n.rows)); return key === null ? [] : [{ at: n.at, row: n.row, fret: Number(digits(n.text)), key, held: !!n.held }]; });
+  line.bars.forEach((from, b) => {
+    const to = line.bars[b + 1] ?? line.total, notes = picked.slice(line.indexAt(from - 1e-6, picked), line.indexAt(to - 1e-6, picked));
+    // One note after another on the same string is a tune, not a held chord; one such step may be a hammer-on.
+    if (notes.filter((n, i) => i && !n.held && n.row === notes[i - 1].row && n.fret !== notes[i - 1].fret).length > 1) return;
+    for (const g of pickedChords(notes, struck, from, to, spelling)) {
+      // Picking on through a chord that was just struck.
+      const before = found.findLast(c => !c.guess && c.at < g.at && c.at >= from - 1e-6);
+      if (!before || !g.tones.every(t => before.tones.includes(t))) found.push({ ...g, guess: true });
+    }
+  });
+  const out: ChordName[] = [];
+  let last = '', bar = -1;
+  for (const c of found.sort((a, b) => a.at - b.at)) {
+    if (!c.name) { last = ''; continue; }
+    const now = line.bars.findLastIndex(b => b <= c.at + 1e-6), name = c.guess ? `(${c.name})` : c.name;
+    if (name !== last || now !== bar) out.push({ at: c.at, name, again: name === last, guess: c.guess });
     last = name; bar = now;
   }
   return out;

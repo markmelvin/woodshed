@@ -76,7 +76,9 @@ Parts with the same number of bars are taken to belong together and share their 
 
 ## Chord names
 
-Tick *Chord names* (or press *Chords* beside a part's name) to show them above that part. A name appears when three or more notes are struck together and make a chord with a common name, power chords with a doubled note included. It is repeated in each bar, or as often as fits. When the lowest note is not the root it follows a slash, as in C/G. Notes picked one after another are not named, and neither are chords that match nothing known. Names follow the tab's own tuning, as written beside its strings, and use sharps or flats as those do, or else as the song's key does. This works for text tabs and tabs from pictures, not Guitar Pro scores.
+Tick *Chord names* (or press *Chords* beside a part's name) to show them above that part. A name appears when three or more notes are struck together and make a chord with a common name, power chords with a doubled note included. It is repeated in each bar, or as often as fits. When the lowest note is not the root it follows a slash, as in C/G. Chords that match nothing known are left unnamed.
+
+Names in brackets, such as (Am), are guesses for fingerpicked parts. Woodshed looks at each bar, then halves and quarters of it, for notes on three or more strings that one hand could hold down together: one fret on each string, within four frets, the lowest note early on, and in longer patterns up to a quarter of the notes straying for a tune. It only guesses everyday chords, and a chord picked too sparsely can come out as a simpler one or not at all. Bars that run up or down a string are left alone, but a guess can still turn up in a solo. Names follow the tab's own tuning, as written beside its strings, and use sharps or flats as those do, or else as the song's key does. All of this works for text tabs and tabs from pictures, not Guitar Pro scores.
 
 ## Lyrics
 

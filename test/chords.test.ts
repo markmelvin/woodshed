@@ -46,4 +46,23 @@ describe('chordNames', () => {
     expect(names(tab(['---------------|', '---------------|', '--2----(2)-----|', '--2----(2)-----|', '--0----(0)-----|', '---------------|']))).toBe('A5');
     expect(names(tab(['---------------|', '--2-----3------|', '--2----(2)-----|', '--2----(2)-----|', '--0-----0------|', '---------------|'])).split(' ')[0]).toBe('A');
   });
+  /** Notes one after another, as string:fret with string 1 at the top; bars split by "|", and "+" joins a pinch. */
+  const pick = (music: string) => {
+    const rows = ['', '', '', '', '', ''];
+    for (const bar of music.split('|')) { for (const beat of bar.trim().split(/\s+/)) for (let r = 0; r < 6; r++) rows[r] += (beat.split('+').find(n => Number(n[0]) === r + 1)?.slice(2) ?? '').padEnd(3, '-'); for (let r = 0; r < 6; r++) rows[r] += '|'; }
+    return names(tab(rows));
+  };
+  it('guesses the chord that picked notes are held in', () => {
+    expect(pick('5:3 4:2 3:0 2:1 1:0 2:1 3:0 4:2 | 5:0 4:2 3:2 2:1 1:0 2:1 3:2 4:2 | 6:3+1:3 3:0 4:0 2:0 6:3 3:0 4:0 2:0')).toBe('(C) (Am) (G)');
+    expect(pick('5:3 4:2 3:0 2:1 5:0 4:2 3:2 2:1')).toBe('(C) (Am)');
+    expect(pick('5:3+1:0 4:2 2:1 3:0 5:3 4:2 2:3 3:0')).toBe('(C)');
+  });
+  it('does not take riffs, scales and solos for chords', () => {
+    expect(pick('6:5 6:8 5:5 5:7 4:5 4:7 3:5 3:7 | 6:0 6:3 6:0 6:5 5:0 5:2 6:0 6:3 | 3:7 2:5 2:8 1:5 1:8 1:5 2:8 2:5 | 6:0 5:0 6:0 5:0 6:0 5:0 6:0 5:0')).toBe('');
+    expect(pick('6:1 4:9 1:3 6:1 4:9 1:3')).toBe('');
+  });
+  it('does not guess while a struck chord is picked on', () => {
+    expect(pick('5:3+4:2+3:0+2:1+1:0 4:2 3:0 2:1 1:0 2:1 3:0 4:2')).toBe('C');
+    expect(pick('5:3+4:2+3:0+2:1 4:2 3:0 2:1 5:0 4:2 3:2 2:1')).toBe('C (Am)');
+  });
 });

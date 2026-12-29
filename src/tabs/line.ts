@@ -149,7 +149,7 @@ export class TabLine {
     return near.length ? near.reduce((a, b) => Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a).s : s;
   }
   /** Index of the first note at or after a position. */
-  indexAt(at: number, list = this.notes): number {
+  indexAt(at: number, list: readonly { at: number }[] = this.notes): number {
     let lo = 0, hi = list.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].at < at) lo = mid + 1; else hi = mid; }
     return lo;

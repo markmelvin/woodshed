@@ -146,20 +146,23 @@ export class TabStrip {
     return list.slice(l.indexAt(this.map!.toTab(a - pad), list), l.indexAt(this.map!.toTab(b + pad), list));
   }
 
-  /** Where names would run into each other, a new chord wins over one that is only named again. Worked out over the whole song, so that names do not come and go while it scrolls. */
+  /** Where names would run into each other, a new chord wins over one that is only named again, and a chord that was struck over a guess. Worked out over the whole song, so that names do not come and go while it scrolls. */
   private drawChords(chords: ChordName[], tab: number, left: number, w: number): void {
     const { g } = this, shown: { c: ChordName; x: number; end: number }[] = [];
     g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'left';
+    const weight = (c: ChordName) => (c.again ? 0 : c.guess ? 1 : 2);
     for (const c of chords) {
       const x = this.x(c) - 5;
-      while (shown.length && shown.at(-1)!.c.again && !c.again && shown.at(-1)!.end > x) shown.pop();
+      while (shown.length && weight(shown.at(-1)!.c) < weight(c) && shown.at(-1)!.end > x) shown.pop();
       if (!shown.length || shown.at(-1)!.end <= x) shown.push({ c, x, end: x + g.measureText(c.name).width + 7 });
     }
     const now = chords.findLast(c => c.at <= tab + 0.002)?.name, current = shown.findLast(s => s.c.at <= tab + 0.002);
-    for (const s of shown) {
-      if (s.end < left || s.x > w) continue;
-      g.fillStyle = s === current && s.c.name === now ? '#e0a526' : '#f3d9a0';
-      g.fillText(s.c.name, s.x, TOP + CHORDS / 2);
+    for (const [i, s] of shown.entries()) {
+      // A name stays in view at the left edge until the next one gets there.
+      const x = Math.max(s.x, Math.min(left + 4, (shown[i + 1]?.x ?? Infinity) - (s.end - s.x)));
+      if (x + s.end - s.x < left || x > w) continue;
+      g.fillStyle = s === current && s.c.name === now ? '#e0a526' : s.c.guess ? '#c2b595' : '#f3d9a0';
+      g.fillText(s.c.name, x, TOP + CHORDS / 2);
     }
   }
 
