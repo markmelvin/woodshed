@@ -22,6 +22,8 @@ export async function launch(args = [], { headless = true, sound = false } = {})
   await mkdir(new URL('./out/', import.meta.url), { recursive: true });
   const browser = await chromium.launch({ channel: 'chrome', headless, ignoreDefaultArgs: ['--mute-audio'], args: [...(sound ? [] : ['--disable-audio-output']), '--autoplay-policy=no-user-gesture-required', ...args] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  // Test runs are not visits: an empty script stands in for the analytics one.
+  await context.route('https://static.cloudflareinsights.com/**', r => r.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: '' }));
   await context.addInitScript(() => {
     const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function (dest, ...rest) {
