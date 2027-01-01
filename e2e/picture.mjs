@@ -62,8 +62,16 @@ try {
   await page.setInputFiles('#tab-pics', file('long.png', long)); await ready();
   const count = `${await page.textContent('#pic-state')} ${await page.textContent('#pic-doubts')}`; check('a long page is read to the end, triplet and all', count.startsWith('Found 126 notes in 16 bars') && await page.locator('#pic-doubts li').count() === 0, count);
   await page.click('#pic-use'); await page.waitForFunction(() => document.querySelectorAll('.part').length === 3);
-  // The same song as a PDF: a cover, then two pages out of order.
+  // Every string in brackets, whose ends stack up into something like a bar line, at several sizes, beside a scroll bar.
+  const wall = (f, held) => [4, { 0: f, 1: 0, 2: 2, 3: 0 }, held];
   await page.click('#part-add');
+  for (const gap of [14, 18, 22, 27, 31]) {
+    const stacked = await draw({ strings: 4, names: ['G', 'D', 'A', 'E'], scrollbar: true, bars: Array.from({ length: 6 }, (_, i) => ({ beats: beats(wall(7 + i, i > 0), wall(12), wall(9), wall(10, true)) })) }, { gap, perLine: 2 });
+    await page.setInputFiles('#tab-pics', file('stacked.png', stacked)); await ready();
+    const walls = `${await page.textContent('#pic-state')} ${await page.textContent('#pic-doubts')}`; check(`stacked brackets are no bar line, nor is a scroll bar a bar, at ${gap}`, walls.startsWith('Found 96 notes in 6 bars.'), walls);
+    await page.click('#picture form button');
+  }
+  // The same song as a PDF: a cover, then two pages out of order.
   const paper = await browser.newPage();
   await paper.setContent(`<style>@page { margin: 1cm } div { break-after: page } img { width: 100% }</style><div><h1>Made-up song</h1></div><div><img src="data:image/png;base64,${two.toString('base64')}"></div><img src="data:image/png;base64,${one.toString('base64')}">`);
   const pdf = await paper.pdf({ format: 'Letter', printBackground: true }); await paper.close();

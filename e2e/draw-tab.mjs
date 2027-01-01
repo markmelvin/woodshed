@@ -1,5 +1,5 @@
 // Draws made-up tab the way tab sites show it, so that reading it back can be checked against what was drawn. Runs inside the page.
-/** @param song { strings, names, bars: [{ beats: [{ len (16ths), notes: { row: fret }, held, bend }], title, opens, closes, ending, words: [[beat, text]] }], first } */
+/** @param song { strings, names, bars: [{ beats: [{ len (16ths), notes: { row: fret }, held, bend }], title, opens, closes, ending, words: [[beat, text]] }], first, scrollbar } */
 export function drawTab(song, { dark = true, gap = 18, font = 'Arial', numbers = true, perLine = 4 } = {}) {
   const ink = dark ? { back: '#1d1e20', line: '#6b6b6b', note: '#ececec', stem: '#b0b0b0', word: '#7b7b7b' } : { back: '#ffffff', line: '#b4b4b4', note: '#111111', stem: '#444444', word: '#666666' };
   const u = gap, rows = song.strings, lineHeight = u * (rows + 9), lines = Math.ceil(song.bars.length / perLine), left = u * 4;
@@ -49,5 +49,7 @@ export function drawTab(song, { dark = true, gap = 18, font = 'Arial', numbers =
     if (bar.three) { const [a, b] = bar.three.map(n => spots[n].x), by = foot + u * 0.85, mid = (a + b) / 2; for (const x of [a, b]) rect(x, by - u * 0.45, thin, u * 0.45 + thin, ink.stem); rect(a, by, mid - a - u * 0.5, thin, ink.stem); rect(mid + u * 0.5, by, b - mid - u * 0.5 + thin, thin, ink.stem); write('3', mid, by + u * 0.25, `${u * 0.7}px ${font}`, ink.stem, 'center'); }
     for (const [n, text] of bar.words ?? []) write(text, spots[n].x, bottom + u * 4.1, `${u}px ${font}`, ink.word, 'center');
   });
+  // The edges of a window: icons on the left, some level with a string, and a scroll bar level with every staff.
+  if (song.scrollbar) { for (let y = u; y < c.height; y += u * 3.7) rect(u * 0.2, y, u * 1.2, u * 1.2, '#c03040'); rect(c.width - u * 1.6, 0, u * 1.6, c.height, '#424242'); rect(c.width - u * 1.1, 0, u * 0.6, c.height, '#686868'); }
   return c;
 }

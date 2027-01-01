@@ -17,18 +17,18 @@ export function toInk({ width, height, data }: Pixels): Ink {
   return { width, height, ink };
 }
 
-interface Line { y: number; x0: number; x1: number; length: number }
+interface Line { y: number; x0: number; x1: number; length: number; /** where its first few strokes begin */ starts: number[] }
 /** Rows of pixels that are mostly long straight strokes. */
 function longLines({ width, height, ink }: Ink): Line[] {
   const rows: Line[] = [], least = Math.max(14, width / 250);
   for (let y = 0; y < height; y++) {
-    let length = 0, x0 = -1, x1 = 0;
+    let length = 0, x0 = -1, x1 = 0; const starts: number[] = [];
     for (let x = 0, from = 0; x <= width; x++) {
       if (x < width && ink[y * width + x] > 0.1) continue;
-      if (x - from >= least) { length += x - from; if (x0 < 0) x0 = from; x1 = x; }
+      if (x - from >= least) { length += x - from; if (x0 < 0) x0 = from; x1 = x; if (starts.length < 4) starts.push(from); }
       from = x + 1;
     }
-    rows.push({ y, x0, x1, length });
+    rows.push({ y, x0, x1, length, starts });
   }
   const out: Line[] = [], floor = width * 0.05;
   for (let y = 0; y < height; y++) {
@@ -46,18 +46,20 @@ function longLines({ width, height, ink }: Ink): Line[] {
 interface Frame { lines: number[]; gap: number; x0: number; x1: number }
 /** Groups of 4 to 8 lines that are equally far apart and start at the same place. The largest groups win. */
 function findStaves(lines: Line[]): Frame[] {
+  /** Something beside the staff, such as an icon at the edge of a window, may be level with one string and seem to be its start. */
+  const together = (a: Line, b: Line, gap: number) => Math.abs(a.x0 - b.x0) <= gap * 2 || a.starts.some(p => b.starts.some(q => Math.abs(p - q) <= 2));
   const found: { run: Line[]; gap: number }[] = [];
   lines.forEach((first, i) => {
     for (let j = i + 1; j < Math.min(lines.length, i + 4); j++) {
       const gap = lines[j].y - first.y, run = [first, lines[j]], slack = Math.max(1.1, gap * 0.08);
-      if (gap < 5 || Math.abs(lines[j].x0 - first.x0) > gap * 2) continue;
+      if (gap < 5 || !together(lines[j], first, gap)) continue;
       for (let k = j + 1; k < lines.length && run.length < 8; k++) {
         const d = lines[k].y - run.at(-1)!.y;
         if (d > gap + slack) break;
-        if (d >= gap - slack && Math.abs(lines[k].x0 - first.x0) <= gap * 2) run.push(lines[k]);
+        if (d >= gap - slack && together(lines[k], first, gap)) run.push(lines[k]);
       }
       // Staves evenly down a page offer one string each, but a real staff has no other strings in between.
-      const between = lines.slice(i, lines.indexOf(run.at(-1)!)).some(l => !run.includes(l) && l.length > first.length * 0.6 && Math.abs(l.x0 - first.x0) <= gap * 2);
+      const between = lines.slice(i, lines.indexOf(run.at(-1)!)).some(l => !run.includes(l) && l.length > first.length * 0.6 && together(l, first, gap));
       if (run.length >= 4 && !between) found.push({ run, gap });
     }
   });
@@ -65,21 +67,38 @@ function findStaves(lines: Line[]): Frame[] {
   for (const { run } of found.sort((a, b) => b.run.length - a.run.length || a.gap - b.gap)) {
     const top = run[0].y, bottom = run.at(-1)!.y;
     if (taken.some(t => top <= t.lines.at(-1)! && bottom >= t.lines[0])) continue;
-    taken.push({ lines: run.map(l => l.y), gap: (bottom - top) / (run.length - 1), x0: Math.min(...run.map(l => l.x0)), x1: Math.max(...run.map(l => l.x1)) });
+    taken.push({ lines: run.map(l => l.y), gap: (bottom - top) / (run.length - 1), x0: run.map(l => l.x0).sort((a, b) => a - b)[run.length >> 1], x1: Math.max(...run.map(l => l.x1)) });
   }
   return taken.sort((a, b) => a.lines[0] - b.lines[0]);
+}
+
+/** Takes off what only happens to be level with a staff, such as a scroll bar: it is solid between the strings as well, and stands apart. */
+function trimEnds({ width, ink }: Ink, s: Frame): Frame {
+  const on = (x: number, y: number) => ink[Math.round(y) * width + x] > 0.1;
+  const string = (x: number) => s.lines.filter(y => on(x, y)).length * 2 >= s.lines.length && !s.lines.slice(1).every((y, i) => on(x, (y + s.lines[i]) / 2));
+  let x0 = s.x0, x1 = Math.min(width, s.x1);
+  while (x0 < x1 && !string(x0)) x0++;
+  while (x1 > x0 && !string(x1 - 1)) x1--;
+  // Bar lines and repeat signs at the very end belong to it.
+  return { ...s, x0: x0 - s.x0 > s.gap * 1.5 && x0 < x1 ? x0 : s.x0, x1: s.x1 - x1 > s.gap * 1.5 && x0 < x1 ? x1 : s.x1 };
 }
 
 interface Upright { x: number; w: number; /** goes on above the staff, so it is a cursor and not a bar line */ over: boolean }
 function barLines({ width, ink }: Ink, s: Frame): Upright[] {
   const top = Math.round(s.lines[0]) + 1, bottom = Math.round(s.lines.at(-1)!) - 1, out: Upright[] = [];
   const over = (a: number, b: number) => { const y0 = Math.max(0, Math.round(s.lines[0] - s.gap * 0.6)), y1 = Math.round(s.lines[0]) - 2; let n = 0; for (let y = y0; y < y1; y++) for (let x = a; x < b; x++) if (ink[y * width + x] > 0.1) { n++; break; } return n >= (y1 - y0) * 0.9; };
+  /** A line is as strong all the way down. Brackets stacked on every string are not: they fade where one ends and the next begins. */
+  const even = (a: number, b: number) => {
+    const v: number[] = [];
+    for (let y = top; y <= bottom; y++) if (s.lines.every(l => Math.abs(l - y) > s.gap * 0.12)) { let m = 0; for (let x = a; x < b; x++) m = Math.max(m, ink[y * width + x]); v.push(m); }
+    v.sort((p, q) => p - q); return v[Math.floor(v.length * 0.05)] > v[v.length >> 1] * 0.7;
+  };
   let from = -1;
   for (let x = Math.max(0, s.x0 - 2); x <= Math.min(width, s.x1 + 4); x++) {
     let n = 0; if (x < width) for (let y = top; y <= bottom; y++) if (ink[y * width + x] > 0.1) n++;
     const on = n >= (bottom - top + 1) * 0.96;
     if (on && from < 0) from = x;
-    if (!on && from >= 0) { if (x - from < s.gap) out.push({ x: from, w: x - from, over: over(from, x) }); from = -1; }
+    if (!on && from >= 0) { if (x - from < s.gap && even(from, x)) out.push({ x: from, w: x - from, over: over(from, x) }); from = -1; }
   }
   return out;
 }
@@ -120,7 +139,7 @@ function readString(ink: Ink, { gap, x0, x1 }: Frame, y: number, row: number, te
     for (let r = top; r < top + rows; r++) for (let x = Math.max(0, Math.floor(from)); x < Math.min(width, to); x++) if (ink.ink[r * width + x] > 0.3) { n++; break; }
     return n >= rows * 0.9;
   };
-  const hangs = (b: Box) => { for (let r = Math.max(0, Math.round(y - gap * 0.6)); r < b.y; r++) { let any = false; for (let x = Math.max(0, Math.floor(b.x) - 1); x <= Math.min(width - 1, b.x + b.w); x++) if (ink.ink[r * width + x] > 0.25) any = true; if (!any) return false; } return true; };
+  const hangs = (b: Box) => { for (let r = Math.max(0, Math.round(y - gap * 0.6)); r < b.y; r++) { let any = false; for (let x = Math.max(0, Math.floor(b.x - gap * 0.15)); x <= Math.min(width - 1, b.x + b.w + gap * 0.15); x++) if (ink.ink[r * width + x] > 0.25) any = true; if (!any) return false; } return true; };
   return groups.flatMap(g => {
     let text = '', sure = true;
     for (const b of g) {
@@ -290,7 +309,7 @@ export function readPicture(picture: Picture): Reading & { scale: number } {
 }
 function readPixels(pixels: Pixels): Reading {
   digits ??= drawTemplates('0123456789'); all ??= drawTemplates('0123456789X'); letters ??= drawTemplates('ABCDEFG'); signs ??= drawTemplates('#b');
-  const raw = toInk(pixels), staves = findStaves(longLines(raw)), uprights = staves.map(s => barLines(raw, s)), ink = erase(raw, staves, uprights);
+  const raw = toInk(pixels), staves = findStaves(longLines(raw)).map(s => trimEnds(raw, s)), uprights = staves.map(s => barLines(raw, s)), ink = erase(raw, staves, uprights);
   let meter = 1;
   const found = staves.map(s => ({ s, strokes: upstrokes(raw, s), notes: readStrings(ink, s, all!) })), foot = stemFoot(found);
   const out = staves.map((s, k): PicStaff => {
