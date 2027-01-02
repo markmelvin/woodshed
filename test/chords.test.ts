@@ -30,6 +30,13 @@ describe('chordNames', () => {
     expect(names(tab(['--------------|', '--------------|', '--9----x---5--|', '--9----x------|', '--7----x------|', '--------------|']))).toBe('E5');
     expect(names(tab(['--------------|', '-10-----------|', '-10-----------|', '-10-----------|', '--8-----------|', '--------------|']))).toBe('F');
   });
+  it('follows the song when it is retuned', () => {
+    const rows = ['-0---3---|', '-1---0---|', '-0---0---|', '-2---0---|', '-3---2---|', '-----3---|'], at = (by: number, tuning?: string) => chordNames(line(tab(rows, tuning)), by).map(c => c.name).join(' ');
+    expect([at(0), at(1), at(2), at(-1), at(-2), at(12), at(-12)]).toEqual(['C G', 'Db Ab', 'D A', 'B F#', 'Bb F', 'C G', 'C G']);
+    // Tuned half a step down and brought back up: as in standard tuning, whatever the strings are called.
+    expect([at(1, 'EbBbGbDbAbEb'), at(1, 'D#A#F#C#G#D#'), at(3, 'D#A#F#C#G#D#')]).toEqual(['C G', 'C G', 'D A']);
+    expect(chordNames(line(tab(['-------0-|', '-----1---|', '---0-----|', '-2-------|', '3--------|', '---------|'])), 2).map(c => c.name)).toEqual(['(D)']);
+  });
   it('goes by the tuning, and by the way it is spelled', () => {
     const rows = ['-0-------|', '-1-------|', '-0-------|', '-2-------|', '-3-------|', '---------|'];
     expect([names(tab(rows, 'D#A#F#C#G#D#')), names(tab(rows, 'EbBbGbDbAbEb')), names(tab(rows))]).toEqual(['B', 'B', 'C']);

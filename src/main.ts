@@ -278,6 +278,8 @@ async function decode(audio: Blob): Promise<AudioBuffer> {
 
 // ---------- applying settings ----------
 const pitch = () => (song ? song.semitones + song.cents / 100 : 0);
+/** Semitones that what you hear lies above the tab of a part: the Pitch setting, and a recording in another key than its tab. */
+const above = (p: Part) => (song?.semitones ?? 0) + (p.doc.shift ?? 0);
 let applyTimer = 0;
 /** Pushes speed, pitch and loop to the player. Coalesced, because sliders fire faster than the audio thread should be rescheduled. */
 function changed(): void {
@@ -409,6 +411,7 @@ function renderAll(): void {
   $('speed-out').textContent = `${song.speed}%`;
   $('pitch-out').textContent = song.semitones ? `${signed(song.semitones)} semitone${Math.abs(song.semitones) === 1 ? '' : 's'}` : 'Original';
   input('cents').value = String(song.cents);
+  for (const p of parts) p.strip.retune(above(p));
   $('cents-out').textContent = `${signed(song.cents)}¢`;
   $('pitch-hint').textContent =
     song.semitones === 0 ? 'Song in E♭ tuning? Use +1 to play it in standard.' :
@@ -579,7 +582,7 @@ function renderParts(): void {
     : 'Play the song. When you hear a note you can spot in the tab, pause there and click that note. Do it once near the start and once near the end; add more wherever the band drifts.';
 }
 function setHeard(p: Part, on: boolean): void { p.doc.heard = on; quiet(); renderParts(); save(); }
-function setChords(p: Part, on: boolean): void { p.doc.chords = on; p.strip.show(p.view?.line ?? null, on); renderParts(); save(); }
+function setChords(p: Part, on: boolean): void { p.doc.chords = on; p.strip.show(p.view?.line ?? null, on, above(p)); renderParts(); save(); }
 function showOriginal(on: boolean): void {
   $('original').setAttribute('aria-pressed', String(on));
   if (!tab?.line) return;
@@ -600,7 +603,7 @@ function remount(p: Part): void {
   }
   const show = () => {
     drawn = view.line;
-    p.strip.show(view.line, doc.chords);
+    p.strip.show(view.line, doc.chords, above(p));
     const l = view.line, open = openStrings(l.names), end = new Map<number, number>();
     p.notes = l.notes.filter(n => !n.held).reverse().flatMap(n => {
       const until = end.get(n.row) ?? l.total, fret = digits(n.text);
@@ -688,7 +691,7 @@ async function autoAlign(): Promise<void> {
       let pins: TabDoc['pins'] = found.pins.map(p => ({ t: p.t, s: fromMusic(p.at * unit), auto: p.sure ? 'sure' : 'unsure' }));
       for (const p of doc.pins.filter(p => !p.auto)) pins = addPin(pins, p);
       remember();
-      for (const p of parts) if (p === active || linked(active!, p)) p.doc.shift = found.shift;
+      for (const p of parts) if (p === active || linked(active!, p)) { p.doc.shift = found.shift; p.strip.retune(above(p)); }
       setPins(pins);
       const unsure = pins.filter(p => p.auto === 'unsure').length, key = Math.abs(found.shift);
       message = [`Lined up${together ? ` ${together + 1} parts` : ''} with ${pins.length} sync points.`, unsure ? `It was not sure about the ${unsure} orange ${unsure === 1 ? 'one' : 'ones'}.` : '', 'Drag any note, or a sync point’s own line, to correct it.',

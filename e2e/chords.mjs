@@ -21,6 +21,11 @@ try {
   check('ticking it adds a row of names', await height(0) === plain + 19 && (await written(0)).every(n => n > 15), `${plain} → ${await height(0)}, ${await written(0)}`);
   const box = await page.locator('.strip').boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + 28 + 19 + 21 * 0.5); await wait(300);
   check('notes can still be clicked under them', Math.abs(await seconds(page) - 15) < 0.1, `${await seconds(page)} s`); await shot(page, 'chords');
+  // C G Am D, then Db Ab Bbm Eb: every name differs, and all come back.
+  const look = () => page.locator('.strip').first().evaluate(c => { const k = c.width / c.clientWidth, d = c.getContext('2d').getImageData(0, 29 * k, c.width, 17 * k).data; let h = 0; for (let i = 0; i < d.length; i += 4) h = (h * 31 + d[i]) | 0; return h; });
+  const first = await look(); await page.click('#pitch-up'); await wait(200); const up = await look(), ink = await written(0); await shot(page, 'chords-retuned');
+  await page.click('#pitch-up'); await wait(200); const two = await look(); await page.click('#pitch-reset'); await wait(200);
+  check('names follow the pitch and come back with it', new Set([first, up, two]).size === 3 && ink.every(n => n > 15) && await look() === first, `${[first, up, two]}`);
   await page.click('#part-add'); await paste(SOLO); await wait(150);
   check('it is chosen for each part', !await page.isChecked('#chords') && await height(1) === plain && await height(0) === plain + 19);
   await page.getByRole('button', { name: 'Chord names for Guitar', exact: true }).click(); await wait(100); const off = await height(0);

@@ -36,6 +36,7 @@ export class TabStrip {
   private line: TabLine | null = null;
   /** Names shown above the strings, or null when they are switched off. */
   private chords: ChordName[] | null = null;
+  private by = 0;
   private get top(): number { return this.chords ? TOP + CHORDS : TOP; }
   private map: TimeMap | null = null;
   private held: { note: Grip; x: number; offset: number; moved: boolean } | null = null;
@@ -90,11 +91,14 @@ export class TabStrip {
   destroy(): void { this.gone.abort(); this.canvas.remove(); }
   private end(commit: boolean): void { this.held = null; this.wave.held = false; this.wave.guide = null; this.canvas.style.cursor = ''; this.ondrop(commit); }
 
-  show(line: TabLine | null, chords = false): void {
-    this.line = line;
-    this.chords = line && chords ? chordNames(line) : null;
+  /** @param by semitones that the song sounds above the tab, for the chord names */
+  show(line: TabLine | null, chords = false, by = 0): void {
+    this.line = line; this.by = by;
+    this.chords = line && chords ? chordNames(line, by) : null;
     if (line) this.canvas.style.height = `${this.top + line.rows * ROW + BOTTOM}px`;
   }
+  /** Names the chords again after the song was retuned. */
+  retune(by: number): void { if (by === this.by) return; this.by = by; if (this.chords && this.line) this.chords = chordNames(this.line, by); }
   setMap(map: TimeMap, pins: Pin[]): void { this.map = map; this.pins = pins; }
   get width(): number { return this.canvas.clientWidth; }
   /** Seconds that fit on screen with the numbers comfortably apart. */

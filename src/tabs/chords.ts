@@ -83,11 +83,13 @@ function pickedChords(notes: Picked[], struck: number[], from: number, to: numbe
   return all && !(halves.every(h => h.length) && halves.flat().some(g => root(g) !== root(all))) ? [all] : halves.flat();
 }
 
-/** The chords along a line of tab. One that is struck over and over is named when it starts, and again in each bar. Where notes are picked singly, the chord they seem to belong to is given in brackets. */
-export function chordNames(line: TabLine): ChordName[] {
+/** The chords along a line of tab. One that is struck over and over is named when it starts, and again in each bar. Where notes are picked singly, the chord they seem to belong to is given in brackets.
+ * @param by semitones that the song sounds above what the tab says */
+export function chordNames(line: TabLine, by = 0): ChordName[] {
   const open = new Map<number, number[]>(), found: { at: number; name: string | null; tones: number[]; guess: boolean }[] = [];
-  const tuning = (rows: number) => open.get(rows) ?? open.set(rows, openStrings(rows === line.rows ? line.names : line.names.slice(0, rows))).get(rows)!;
-  const marks = line.names.join(' '), spelling = /[#♯]/.test(marks) ? 'sharps' : /[A-Ga-g][b♭]/.test(marks) ? 'flats' : keySpelling(line.notes.flatMap(n => pitch(n, tuning(n.rows)) ?? []));
+  const tuning = (rows: number) => open.get(rows) ?? open.set(rows, openStrings(rows === line.rows ? line.names : line.names.slice(0, rows)).map(k => k + by)).get(rows)!;
+  // Sharps or flats beside the strings say how to spell the tab as written, not in another key.
+  const marks = by % 12 ? '' : line.names.join(' '), spelling = /[#♯]/.test(marks) ? 'sharps' : /[A-Ga-g][b♭]/.test(marks) ? 'flats' : keySpelling(line.notes.flatMap(n => pitch(n, tuning(n.rows)) ?? []));
   for (let i = 0; i < line.notes.length;) {
     // Struck together: in the same column, or under the second digit of "10".
     const first = line.notes[i], end = first.col + digits(first.text).length, group: LineNote[] = [];
